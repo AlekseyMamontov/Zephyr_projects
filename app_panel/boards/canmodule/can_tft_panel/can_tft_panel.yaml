@@ -1,0 +1,14 @@
+identifier: can_tft_panel
+name: CAN TFT Panel
+vendor: canmodule
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+  - gnuarmemb
+ram: 16
+flash: 128
+supported:
+  - can
+  - gpio
+  - watchdog

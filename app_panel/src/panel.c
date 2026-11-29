@@ -1,0 +1,1077 @@
+
+#include <zephyr/kernel.h>
+#include <zephyr/drivers/can.h>
+#include <string.h>
+#undef IDENTITY   /* макрос Zephyr; CANOpen.h переопределяет его своим значением */
+#include "main.h"
+
+extern struct k_msgq rx_msgq;
+extern const struct device *const can_dev;
+extern void panel_wdt_feed(void);
+extern uint32_t can_id;
+extern uint8_t NMT_command, NMT_status;
+
+/* Приём кадра из очереди Zephyr. Кадры NMT (id 0) обрабатываются здесь (раньше - в обработчике CEC_CAN). */
+static uint8_t zephyr_read_can(struct CAN_frame *fr){
+	struct can_frame f;
+	panel_wdt_feed();
+	while(k_msgq_get(&rx_msgq,&f,K_MSEC(2)) == 0){
+		if((f.flags & CAN_FRAME_RTR) || f.dlc == 0) continue;
+		if(f.id == 0){
+			if(f.dlc >= 2 && (f.data[0] == 0 || f.data[0] == can_id)){
+				NMT_command = f.data[1];
+				switch(NMT_command){
+				case NMT_start: NMT_status = NMT_status_Operational; break;
+				case NMT_pre_operational: NMT_status = NMT_status_Pre_Operational; break;
+				case NMT_stop: NMT_status = NMT_status_Stopped; break;
+				default: break;
+				}
+			}
+			continue;
+		}
+		fr->id = f.id; fr->dlc = f.dlc; memcpy(fr->msg,f.data,8);
+		return 0;
+	}
+	return 1;
+}
+
+/* Отправка через драйвер CAN вместо записи в регистры bxCAN (0 - принято в очередь, 1 - занято).
+ * Колбэк нужен обязательно: с NULL can_send блокируется до подтверждения кадра, а без CAN-шины
+ * подтверждения не будет никогда (главный цикл зависнет, IWDG перезагрузит модуль). */
+static void tx_done(const struct device *d, int err, void *arg){ }
+
+uint8_t CAN_transmit (CAN_TxMailBox_TypeDef *tx){
+	struct can_frame f = { .id = tx->TIR >> 21, .dlc = tx->TDTR & 0x0F };
+	uint32_t lo = tx->TDLR, hi = tx->TDHR;
+	memcpy(&f.data[0],&lo,4); memcpy(&f.data[4],&hi,4);
+	return can_send(can_dev,&f,K_NO_WAIT,tx_done,NULL) ? 1 : 0;
+}
+
+/* USER CODE BEGIN Includes */
+
+
+
+// Init block
+struct Ram_to_Flash_block Stanok;
+
+// CAN object
+struct CAN_frame  RAM_can_frames[MAX_BUFFER_CAN];
+struct CAN_buffer TFT_can_buffer;
+
+// Input Keys
+uint16_t tft_keys[3] = {0xffff,0xffff,0xffff}; // shift reg
+uint8_t buffer_keys[MAX_BUFFER_KEY];
+struct KEY_buffer TFT_panel_keys;
+
+
+struct TFT_panel TFT_CAN_module={
+
+	.init_tft = init_r61581,
+	.screens = 	&Screen1,
+    .window = 	&Panel_win,
+	.msg_can_buffer = &TFT_can_buffer,
+	.keys_buffer = 	  &TFT_panel_keys,
+
+};
+
+
+
+
+
+// Input CAN_GPIO
+
+#define PRODUCT_COUNTER 1
+#define CYLINDR 		2
+#define KNOPKA 			4
+
+uint16_t input_old = PRODUCT_COUNTER|CYLINDR|KNOPKA;
+uint16_t input_new = PRODUCT_COUNTER|CYLINDR|KNOPKA;
+
+
+// CanOpen block
+
+uint32_t can_id,can_speed,
+		 idRxPDO1,idRxPDO2,idRxPDO3,idRxPDO4,
+		 idTxPDO1,idTxPDO2,idTxPDO3,idTxPDO4,
+		 idRxSDO,idTxSDO,heartbroken;
+
+uint8_t  NMT_command = 0,NMT_status = NMT_status_Operational,
+		 sendTxPDO1 = 0 ;
+
+//........... Побудова блоку даних ..........
+
+uint8_t status_obj[8]={0};
+uint32_t
+matrix_data_frame [2]={0},
+punch_data_frame  [2]={0},
+counter_data_frame[2]={0},
+cylindr_data_frame[2]={0},
+button_data_frame [2]={0};
+volatile uint32_t relay_delay = 0;
+
+struct Data_can_msg
+msg_matrix={
+
+		.data_msg =  &matrix_data.data,
+		.id_msg = 	 &Stanok.id_matrix,
+		.data_frame = matrix_data_frame,
+        .mask_frame = Stanok.matrix_mask,
+		.bit_offset = &Stanok.bit_offset[0],
+		.status = &w_matrix_temp.status,
+},
+msg_punch={
+
+		.data_msg = &punch_data.data,
+		.id_msg = 	&Stanok.id_punch,
+		.data_frame = punch_data_frame,
+        .mask_frame = Stanok.punch_mask,
+		.bit_offset = &Stanok.bit_offset[1],
+		.status = &w_punch_temp.status,
+
+},
+msg_counter={
+
+		.data_msg = &counter_data.data,
+		.id_msg = 	&Stanok.id_counter,
+		.data_frame = counter_data_frame,
+        .mask_frame = Stanok.counter_mask,
+		.bit_offset = &Stanok.bit_offset[2],
+		.status = &w_counter_data.status,
+},
+msg_cylindr={
+
+		.data_msg = &w_cylindr_animation.data,
+		.id_msg = 	&Stanok.id_cylindr,
+		.data_frame = cylindr_data_frame,
+        .mask_frame = Stanok.cylindr_mask,
+		.bit_offset = &Stanok.bit_offset[3],
+		.status = &w_cylindr.status,
+
+},
+msg_button={
+
+		.data_msg = &txt_button.data,// &button_data.data,
+		.id_msg = 	&Stanok.id_button,
+		.data_frame = button_data_frame,
+        .mask_frame = Stanok.button_mask,
+		.bit_offset = &Stanok.bit_offset[4],
+		.status = &w_button.status,
+
+};
+
+struct Block_Thermostat
+matrix_thermostat ={
+
+	  .current_temp = &matrix_data.data,
+      .on_temp = &Stanok.matrix_on_temp,
+	  .off_temp =&Stanok.matrix_off_temp,
+	  .msg_on = &Stanok.msg_matrix_on,
+	  .msg_off =&Stanok.msg_matrix_off,
+	  .stat = &Stanok.stat_matrix,
+	  .text_on = matrix_on+4,
+	  .text_off = matrix_off+4,
+	  .n_symvol = 4,
+
+},
+punch_thermostat ={
+
+	  .current_temp = &punch_data.data,
+	  .on_temp = &Stanok.punch_on_temp,
+	  .off_temp =&Stanok.punch_off_temp,
+	  .msg_on = &Stanok.msg_punch_on,
+	  .msg_off =&Stanok.msg_punch_off,
+	  .stat = &Stanok.stat_punch,
+	  .text_on = punch_on+4,
+	  .text_off = punch_off+4,
+	  .n_symvol = 4,
+
+};
+
+struct Rele_Delay
+push_pnevmocylindr ={
+
+		.time_100ms = &Stanok.time_ms,
+		.msg_on  = &Stanok.msg_delay_on,
+		.msg_off = &Stanok.msg_delay_off,
+		.stat    = &Stanok.stat_delay,
+
+};
+
+
+const struct Ram_to_Flash_block defStanok={
+
+		.counter_wr_flash = 0,
+
+		// thermostat matrix
+		.matrix_on_temp = 200,
+		.matrix_off_temp = 205,
+		.msg_matrix_on = {
+				.TIR  = ((rxPDO1+3)<<21)| 0x01,
+				.TDTR = 2,
+				.TDLR = 0x0101, // ff - mask, 01 - бит реле
+				.TDHR = 0,
+		},
+		.msg_matrix_off = {
+				.TIR  = ((rxPDO1+3)<<21)| 0x01,
+				.TDTR = 2,
+				.TDLR = 0x0100, // ff - mask, 01 - бит реле
+				.TDHR = 0,
+		},
+		// thermostat punch
+		.punch_on_temp = 200,
+		.punch_off_temp = 205,
+		.msg_punch_on= {
+				.TIR  = ((rxPDO1+3)<<21)| 0x01,
+				.TDTR = 2,
+				.TDLR = 0x0202, // ff - mask, 01 - бит реле
+				.TDHR = 0,
+		},
+		.msg_punch_off= {
+				.TIR  = ((rxPDO1+3)<<21)| 0x01,
+				.TDTR = 2,
+				.TDLR = 0x0200, // ff - mask, 01 - бит реле
+				.TDHR = 0,
+		},
+
+		// rele_delay;
+		.time_ms = 8, //24 /2 = 12s
+		.msg_delay_on = {
+				.TIR  = ((rxPDO1+3)<<21)| 0x01,
+				.TDTR = 2,
+				.TDLR = 0x0404, // ff - mask, 01 - бит реле
+				.TDHR = 0,
+		},
+		.msg_delay_off= {
+				.TIR  = ((rxPDO1+3)<<21)| 0x01,
+				.TDTR = 2,
+				.TDLR = 0x0400, // ff - mask, 01 - бит реле
+				.TDHR = 0,
+		},
+
+		.stat_matrix = 0,
+		.correct_temp_matrix = 0,
+		.stat_punch = 0,
+		.correct_temp_punch = 0,
+	    .stat_delay = 0,
+
+	    // id_msg_object
+	    .id_matrix = txPDO2+0x03,
+	    .matrix_mask ={0x0000FFFF,0},
+
+	    .id_punch = txPDO2+0x03,
+	    .punch_mask= {0xFFFF0000,0},
+
+	    .id_counter = txPDO1+0x03,
+	    .counter_mask ={0x01,0},
+
+	    .id_cylindr = txPDO1+0x03,
+	    .cylindr_mask ={0x01,0},
+
+	    .id_button = txPDO1+0x03,
+	    .button_mask ={0x02,0},
+
+	    .bit_offset = {0,16,0,0,2},//matrix,punch,counter,cylindr,button
+	    .status_object = {0},
+
+};
+
+/* Индикатор связи CAN внизу экрана: пока шина недоступна (нет подтверждений кадров -> error passive
+ * или bus-off), вместо подсказок кнопок выводится "no can connect" */
+static uint8_t link_shown = 2;   // 0 - сообщение, 1 - подсказки кнопок, 2 - неизвестно
+
+void link_indicator_update(void){
+
+	if(TFT_CAN_module.screens != &Screen1){ link_shown = 2; return; }   // строка есть только на Screen1
+
+	uint8_t link_ok = (CAN->ESR & (CAN_ESR_EPVF | CAN_ESR_BOFF)) ? 0 : 1;
+	if(link_ok == link_shown) return;
+
+	link_shown = link_ok;
+	tft_print_widget(&TFT_CAN_module, link_ok ? MENU_BUILD : NOCAN_BUILD);
+}
+
+int panel_main(void){
+
+	// CAN_FIFOMailBox_TypeDef rx_mailbox;
+	CAN_TxMailBox_TypeDef 	tx_mailbox;
+	//uint64_t temp;
+
+	default_load_ram((void*)&Stanok,(void*)&defStanok,sizeof(Stanok));
+	init_can_buffer(TFT_CAN_module.msg_can_buffer,RAM_can_frames,MAX_BUFFER_CAN);
+
+
+	thermostat_init(&matrix_thermostat);
+	thermostat_init(&punch_thermostat);
+
+	Rele_delay_init(&push_pnevmocylindr);
+	Keyboard_init(TFT_CAN_module.keys_buffer,buffer_keys,sizeof(buffer_keys));
+
+	init_tft_display (TFT_CAN_module.init_tft);
+	tft_fast_clear (TFT_CAN_module.window);
+	tft_build_widgets(&TFT_CAN_module);
+
+
+	 tx_mailbox.TIR = ((0x700 + can_id)<<21)| 0x01; // addr,std0,data0,TXRQ - отправка сообщения
+	 tx_mailbox.TDTR = 1;// n на_отправку
+	 tx_mailbox.TDLR = 0x00;// d0-d3 (0x00 - Boot-up event по стандарту CiA 301)
+	 tx_mailbox.TDHR = 0;// d4-d7
+
+	CAN_transmit(&tx_mailbox);
+
+
+
+
+	struct   CAN_frame can_msg;
+	uint64_t can_msg_data,*can_mask;
+	uint32_t data32b;
+
+
+  while (1){
+
+	  // обробка повідомлень
+	  if(!zephyr_read_can(&can_msg)){
+
+		  can_msg_data = can_msg.msg[1];
+		  can_msg_data <<=32;
+		  can_msg_data |=can_msg.msg[0];
+
+		  // matrix
+		  if(can_msg.id == *(msg_matrix.id_msg)){
+			  if(can_msg.dlc > 3){
+				  can_mask = (uint64_t*)msg_matrix.mask_frame;
+				  data32b = (can_msg_data&(*can_mask)) >> *(msg_matrix.bit_offset);
+
+				  if(data32b > TEMP_MAX) data32b = TEMP_FAULT;
+
+				  if(*(msg_matrix.data_msg) != data32b){
+					  *(msg_matrix.data_msg) = data32b;
+					  *(msg_matrix.status) = 1; // visible block matrix
+				  };
+			   };
+		  };
+		  // punch
+		  if(can_msg.id == *(msg_punch.id_msg)){
+			  if(can_msg.dlc > 3){
+				  can_mask = (uint64_t*)msg_punch.mask_frame;
+				  data32b = (can_msg_data&(*can_mask)) >> *(msg_punch.bit_offset);
+
+				  if(data32b > TEMP_MAX) data32b = TEMP_FAULT;
+
+				  if(*(msg_punch.data_msg) != data32b){
+					  *(msg_punch.data_msg) = data32b;
+					  *(msg_punch.status) = 1; // visible block punch
+				  };
+			   };
+		  };
+		  // counter
+		  if(can_msg.id == *(msg_counter.id_msg)){
+			  if(can_msg.dlc){
+				  can_mask = (uint64_t*)msg_counter.mask_frame;
+				 // *(msg_counter.data_msg) = (can_msg_data&(*can_mask)) >> *(msg_counter.bit_offset);
+					input_new &=~PRODUCT_COUNTER;
+					input_new |=(can_msg_data&(*can_mask))?PRODUCT_COUNTER:0;
+					// \_
+					if((input_old & PRODUCT_COUNTER) == 1 &&
+					   (input_new & PRODUCT_COUNTER) == 0){
+						*(msg_counter.data_msg) += 1;
+						if(*(msg_counter.data_msg) == 1000000000) *(msg_counter.data_msg) = 0;
+						*(msg_counter.status) = 1; // visible block
+					};
+						input_old &=~PRODUCT_COUNTER;
+						input_old |=(input_new&PRODUCT_COUNTER);
+			   };
+     	  };
+		  // cylindr
+
+		  if(can_msg.id == *(msg_cylindr.id_msg)){
+			  if(can_msg.dlc){
+				  can_mask = (uint64_t*)msg_cylindr.mask_frame;
+				 // *(msg_counter.data_msg) = (can_msg_data&(*can_mask)) >> *(msg_counter.bit_offset);
+					input_new &=~CYLINDR;
+					input_new |=(can_msg_data&(*can_mask))?CYLINDR:0;
+					// \_
+					if((input_old&CYLINDR) != (input_new&CYLINDR)){
+						*(msg_cylindr.data_msg) = input_new&CYLINDR?0:1;
+						*(msg_cylindr.status) = 1;
+					};
+						input_old &=~CYLINDR;
+						input_old |=(input_new&CYLINDR);
+			   };
+     	  };
+
+		  // button knopka
+		  if(can_msg.id == *(msg_button.id_msg)){
+			  if(can_msg.dlc){
+				  can_mask = (uint64_t*)msg_button.mask_frame;
+				 // *(msg_counter.data_msg) = (can_msg_data&(*can_mask)) >> *(msg_counter.bit_offset);
+					input_new &=~KNOPKA;
+					input_new |=(can_msg_data&(*can_mask))?KNOPKA:0;
+
+					// \_
+					if ((input_old & KNOPKA) && !(input_new & KNOPKA)){
+						 *(msg_button.data_msg) = 1;
+						 *(msg_button.status) = 1;
+
+
+					// _/
+				   }else if (!(input_old & KNOPKA) && (input_new & KNOPKA)){
+					   // key_down?
+
+					   if(*(msg_button.data_msg) == 1 && (*(push_pnevmocylindr.stat)&RELE_ON) == 0)
+						   	   *(push_pnevmocylindr.stat) |= RELE_SEND_ON;
+						 *(msg_button.data_msg) = 0;
+						 *(msg_button.status) = 1;
+					}
+					input_old &=~KNOPKA;
+					input_old |=(input_new&KNOPKA);
+			   };
+     	  };
+	  };
+
+	  if(sendTxPDO1){
+
+	  	 	sendTxPDO1 = 0;
+	  	 	//keys_status = 0;
+	  	 	tx_mailbox.TIR = (idTxPDO1 <<21)| 0x01; // addr,std0,data0,TXRQ - отправка сообщения
+	  	 	tx_mailbox.TDTR = 1;// n на_отправку
+	  	 	tx_mailbox.TDLR = 0;// d0-d3
+	  	 	tx_mailbox.TDHR = 0;// d4-d7
+
+	  	 	if(CAN_transmit(&tx_mailbox))sendTxPDO1 = 1;
+
+	  	  };
+
+	  Rele_delay_processing(&push_pnevmocylindr);
+	  TFT_CAN_module.screens->func_keys(&TFT_CAN_module);
+	  Thermostat_processing(&matrix_thermostat);
+	  Thermostat_processing(&punch_thermostat);
+	  dynamic_build_widgets(&TFT_CAN_module);
+	  link_indicator_update();
+
+  }
+
+}
+
+
+/*------------------ Thermostat ---------------*/
+
+void Thermostat_processing(struct Block_Thermostat* temp){
+
+	if(temp == NULL)return;
+	if(*(temp->stat)&THERMO_DISABLED)return;
+
+	uint16_t on = *(temp->on_temp),
+			 off = *(temp->off_temp),
+			 current = *(temp->current_temp);
+
+	if(current > TEMP_MAX){                             // <-- нет данных / обрыв термопары
+		if(!(*(temp->stat) & THERMO_FAULT)){            // <-- первый проход в состоянии отказа
+			if(CAN_transmit(temp->msg_off)) return;     // <-- OFF безусловно, один раз
+			*(temp->stat) |= THERMO_FAULT;              // <-- OFF отправлен
+			*(temp->stat) &= ~THERMO_ON_OFF;            // <-- реле считаем выключенным
+		}
+		return;                                         // <-- ON при отказе не отправляем
+	}
+	*(temp->stat) &= ~THERMO_FAULT;                     // <-- данные в норме: флаг снят
+
+
+	if(*(temp->stat) & THERMO_HOT_COOL){
+
+		//heating mode
+		if(current < on ){
+			if((*(temp->stat)) & THERMO_ON_OFF) return; // on? -ok
+			if(CAN_transmit(temp->msg_on)) return; // no send message;
+			*(temp->stat)|= THERMO_ON_OFF;
+
+		}else if (current >= off){
+			if((*(temp->stat)& THERMO_ON_OFF) == 0) return; // off? -ok
+	  	 	if(CAN_transmit(temp->msg_off)) return; // no send message;
+	  	 	*(temp->stat)&= ~THERMO_ON_OFF;
+	    };
+	}else{
+
+		//cooling mode
+		if(current >=on){
+			if(*(temp->stat) & THERMO_ON_OFF) return; // on? -ok
+			if(CAN_transmit(temp->msg_on)) return; // no send message;
+			*(temp->stat)|= THERMO_ON_OFF;
+
+		}else if (current < off){
+			if((*(temp->stat)& THERMO_ON_OFF) == 0) return; // off? -ok
+	  	 	if(CAN_transmit(temp->msg_off)) return; // no send message;
+	  	 	*(temp->stat)&= ~THERMO_ON_OFF;
+		};
+	}
+};
+
+void thermostat_init(struct Block_Thermostat* temp){
+
+	if(!temp)return;
+
+	tft_convert_data_to_char(temp->text_on,*(temp->on_temp),temp->n_symvol);
+	tft_convert_data_to_char(temp->text_off,*(temp->off_temp),temp->n_symvol);
+
+	if (*(temp->on_temp) < *(temp->off_temp)){
+		*(temp->stat)|=THERMO_HOT_COOL;  // hot
+		*(temp->stat)&=~THERMO_DISABLED;
+
+	}else if(*(temp->on_temp) > *(temp->off_temp)){
+		*(temp->stat)&=~(THERMO_HOT_COOL|THERMO_DISABLED); // cool
+
+	}else *(temp->stat)|=THERMO_DISABLED;
+};
+/*---------------- Rele delays ---------------*/
+// pause rele
+void Rele_delay_processing(struct Rele_Delay* rele){
+
+	if(!rele) return;
+
+	if(*(rele->stat) & RELE_SEND_OFF){
+		if(CAN_transmit(rele->msg_off)) return ;
+		*(rele->stat) &= ~(RELE_SEND_OFF|RELE_ON);
+	};
+
+	if(*(rele->stat) & RELE_SEND_ON){
+		if(*(rele->time_100ms) == 0){            // время 0 - реле не включаем
+			*(rele->stat) &= ~RELE_SEND_ON;
+			return;
+		}
+		if(CAN_transmit(rele->msg_on)) return;
+		*(rele->stat) &= ~RELE_SEND_ON;
+		*(rele->stat) |=  RELE_ON;
+		relay_delay = *(rele->time_100ms); // timer7 ON
+	};
+}
+void Rele_delay_init(struct Rele_Delay* rele){
+
+	relay_delay = 0;
+	*(rele->stat) &= ~(RELE_ON | RELE_SEND_ON | RELE_SEND_OFF);
+
+};
+
+void panel_relay_tick(void){
+
+	if(relay_delay){
+		relay_delay--;
+		if(!relay_delay){
+			*(push_pnevmocylindr.stat) |= RELE_SEND_OFF;
+		};
+	};
+};
+
+
+/*------------------ TIMERS -------------------*/
+
+
+
+
+
+// ------------------- KEYS ----------------------//
+
+#define KEY_DOWN 0x01
+#define KEY_OK	 0x02
+#define KEY_UP	 0x04
+
+void Keyboard_init(struct KEY_buffer* key,uint8_t* buf,uint8_t size){
+
+	key->r_keys = buf;
+	key->w_keys = buf;
+	key->begin_buf = buf;
+	key->end_buf = buf + size;
+
+};
+
+
+void panel_keys_tick(void){
+
+	uint16_t  gpio = GPIOB->IDR&(tft_key_up|tft_key_down|tft_key_ok); //  key (b0..2)
+	uint8_t keys_status = 0;
+	tft_keys[pin_key_down] <<= 1;
+    tft_keys[pin_key_down] |=(gpio&tft_key_down)>>pin_key_down;
+    if(tft_keys[pin_key_down] == 0x00ff) keys_status |= KEY_DOWN;
+
+    tft_keys[pin_key_ok] <<= 1;
+    tft_keys[pin_key_ok] |=(gpio&tft_key_ok)>>pin_key_ok;
+    if(tft_keys[pin_key_ok] == 0x00ff) keys_status |= KEY_OK;
+
+    tft_keys[pin_key_up] <<= 1;
+    tft_keys[pin_key_up] |=(gpio&tft_key_up)>>pin_key_up;
+    if(tft_keys[pin_key_up] == 0x00ff) keys_status |= KEY_UP;
+
+    if(keys_status) write_keys_buffer(TFT_CAN_module.keys_buffer,keys_status);
+
+};
+
+void Screen1_keys(struct TFT_panel* tft){
+
+	uint8_t key = read_keys_buffer(tft->keys_buffer);
+	if(!key)return;//0 - null/ key;
+
+	if(key&KEY_OK){
+
+		tft->screens = tft->screens->next;
+		TFT_CAN_module.window = &Screen_gwin;
+		tft_fast_clear (TFT_CAN_module.window);
+		tft_build_widgets(&TFT_CAN_module);
+
+	};
+
+
+};
+
+// Test code programm MENU
+
+#define INIT_TEMP 1
+
+void Screen_gkeys(struct TFT_panel* panel){
+
+	uint8_t key = read_keys_buffer(panel->keys_buffer);
+	uint8_t stat = 0;
+	if(!key)return;//0 - null/ key;
+	key &=0b111;
+
+	switch (key){
+
+	case KEY_OK:
+
+  		panel->screens = panel->screens->next;
+  		TFT_CAN_module.window = &Screen1_win;
+
+		  switch (Menu_gcursor.current_widget){
+
+		  	  case MENU_D200 :
+
+		  		*matrix_thermostat.on_temp = 200;
+		  		*matrix_thermostat.off_temp = 205;
+		  		*punch_thermostat.on_temp = 200;
+		  		*punch_thermostat.off_temp = 205;
+		  		*push_pnevmocylindr.time_100ms = 7;
+		  		stat |= INIT_TEMP;
+		  		break;
+
+		  	  case MENU_D275 :
+
+			  	*matrix_thermostat.on_temp = 200;
+			  	*matrix_thermostat.off_temp = 205;
+			  	*punch_thermostat.on_temp = 200;
+			  	*punch_thermostat.off_temp = 205;
+			  	*push_pnevmocylindr.time_100ms = 8;
+			  	stat |= INIT_TEMP;
+			  break;
+
+		  	  case MENU_D300 :
+
+				*matrix_thermostat.on_temp = 200;
+				*matrix_thermostat.off_temp = 205;
+				*punch_thermostat.on_temp = 200;
+				*punch_thermostat.off_temp = 205;
+				*push_pnevmocylindr.time_100ms = 10;
+				stat |= INIT_TEMP;
+
+		  		  break;
+
+		  	  case MENU_D370 :
+				  *matrix_thermostat.on_temp = 200;
+				  *matrix_thermostat.off_temp = 205;
+				  *punch_thermostat.on_temp = 200;
+				  *punch_thermostat.off_temp = 205;
+				  *push_pnevmocylindr.time_100ms = 15;
+				  stat |= INIT_TEMP;
+		  		  break;
+
+		  	  case MENU_R220 :
+
+				  *matrix_thermostat.on_temp = 200;
+				  *matrix_thermostat.off_temp = 205;
+				  *punch_thermostat.on_temp = 200;
+				  *punch_thermostat.off_temp = 205;
+				  *push_pnevmocylindr.time_100ms = 6;
+				  stat |= INIT_TEMP;
+
+		  		  break;
+		  	  case MENU_L200x140 :
+
+		  		  *matrix_thermostat.on_temp = 190;
+				  *matrix_thermostat.off_temp = 200;
+				  *punch_thermostat.on_temp = 190;
+				  *punch_thermostat.off_temp = 200;
+				  *push_pnevmocylindr.time_100ms = 5;
+				  stat |= INIT_TEMP;
+
+				  break;
+		  	  case MENU_MANUAL:
+		  		  break;
+		  	  case MENU_TEMP_Matrix :
+		  		  break;
+		  	  case MENU_TEMP_punch :
+		  		  break;
+		  	  case MENU_RELE_delay :
+		  		  break;
+		  	  case MENU_COUNT:
+		  		  break;
+		  	  case MENU_PNEVMO :
+		  		  break;
+		  	  case MENU_230Volt :
+		  		  break;
+		  	  case MENU_SAVE_EXIT:
+		  	 //break;
+		  	 //case MENU_EXIT:break;
+		  	 default:
+		  		 break;
+		  };
+
+		  if( stat&INIT_TEMP){
+			  thermostat_init(&matrix_thermostat);
+		  	  thermostat_init(&punch_thermostat);
+		  	  *msg_counter.data_msg = 0;
+		  	  tft_convert_data_to_char(counter_data.new_char,counter_data.data,counter_data.len);}
+
+			tft_fast_clear (TFT_CAN_module.window);
+			tft_build_widgets(&TFT_CAN_module);
+
+		break;
+
+	case KEY_UP:
+
+		if(Menu_gcursor.current_widget > 1){
+			Menu_gcursor.new_widget = Menu_gcursor.current_widget-1l;
+			w_gmenu.status = 1;};
+
+		break;
+
+	case KEY_DOWN:
+
+		if( Menu_gcursor.current_widget < (panel->screens->n_widgets -1)){
+			Menu_gcursor.new_widget = Menu_gcursor.current_widget+1l;
+			w_gmenu.status = 1;};
+		break;
+
+	default:
+		break;
+	};
+};
+
+void Screen2_keys(struct TFT_panel* tft){
+
+	uint8_t key = read_keys_buffer(tft->keys_buffer);
+	if(!key)return;//0 - null/ key;
+
+	if(key&KEY_OK){
+
+		tft->screens = tft->screens->next;
+		TFT_CAN_module.window = &Screen1_win;
+		tft_fast_clear (TFT_CAN_module.window);
+		tft_build_widgets(&TFT_CAN_module);
+
+	};
+
+
+};
+
+
+
+/*-------------------CAN interrput ----------------*/
+
+struct CAN_frame can_f0;
+
+
+
+
+#define data_165 0x01 << 8
+#define pl_165   0x01 << 9
+#define sck_165  0x01 << 10
+
+uint32_t Read_addr_CAN(void){
+
+	   uint8_t addr = 0;
+	   uint8_t bit_addr =0;
+
+	   GPIOA->BSRR = pl_165 | sck_165;
+	   GPIOA->BRR = pl_165;//low
+	   GPIOA->BSRR = pl_165; //high
+
+	      // cycle 8 bit
+	      for(uint8_t b=0; b<8 ; b++){
+
+	    	  bit_addr = (GPIOA->IDR&data_165)?1:0;
+	          bit_addr <<= b;
+	          addr |=bit_addr;
+	          GPIOA->BRR = sck_165;
+	          GPIOA->BSRR = sck_165;
+
+	      };
+	   return addr;
+};
+
+
+
+
+
+///////////////// Default LOAD //////////////////////
+void default_load_ram(uint8_t* ram, uint8_t* flash,uint32_t size){
+
+	while(size){
+		*ram++ = *flash++;
+		size--;
+	}
+
+};
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+///////////////////////////////////////////// OLD //////////////////////////////////////////////////
+
+/*	if(id == idRxPDO1){
+				if(NMT_status != NMT_status_Operational) break;
+
+				break;
+			}
+			if( id == *msg_matrix.id_msg ){
+				if(dlc>=2){
+				msg_matrix.data_frame[0] =CAN->sFIFOMailBox[0].RDLR;
+				msg_matrix.data_frame[1] =CAN->sFIFOMailBox[0].RDHR;
+				(*msg_matrix.status) ++;
+				};
+			}
+			if(id == *msg_punch.id_msg){
+				if(dlc>=4){
+				msg_punch.data_frame[0] =CAN->sFIFOMailBox[0].RDLR;
+				msg_punch.data_frame[1] =CAN->sFIFOMailBox[0].RDHR;
+				(*msg_punch.status) ++;
+				};
+			}
+			if(id == *msg_counter.id_msg){
+				if(dlc>=2){
+				msg_counter.data_frame[0] =CAN->sFIFOMailBox[0].RDLR;
+				msg_counter.data_frame[1] =CAN->sFIFOMailBox[0].RDHR;
+				(*msg_counter.status) ++;
+				};
+			}
+			if(id == *msg_cylindr.id_msg){
+				if(dlc>=2){
+				msg_cylindr.data_frame[0] =CAN->sFIFOMailBox[0].RDLR;
+				msg_cylindr.data_frame[1] =CAN->sFIFOMailBox[0].RDHR;
+				(*msg_cylindr.status) ++;
+				};
+			}
+			if(id == *msg_button.id_msg){
+				if(dlc>=2){
+				msg_button.data_frame[0] =CAN->sFIFOMailBox[0].RDLR;
+				msg_button.data_frame[1] =CAN->sFIFOMailBox[0].RDHR;
+				(*msg_button.status) ++;
+				};
+			}
+
+ 	  tft_pause_ms = 2000;
+	  while(tft_pause_ms){};
+
+	  w_matrix_temp.func(w_matrix_temp.data);
+	  w_punch_temp.func(w_punch_temp.data);
+	  w_counter_data.func(w_counter_data.data);
+
+	  matrix_data.data++;
+	  punch_data.data++;
+	  counter_data.data++;
+
+	 if(matrix_data.data == 1000) matrix_data.data = 0;
+	 if(punch_data.data == 1000) punch_data.data = 0;
+	 if(counter_data.data == 1000000000) counter_data.data = 0;
+
+
+
+
+
+ *
+ *
+ 	  if(sendTxPDO1){
+
+	  	 	sendTxPDO1 = 0;
+	  	 	keys_status = 0;
+	  	 	tx_mailbox.TIR = (idTxPDO1 <<21)| 0x01; // addr,std0,data0,TXRQ - отправка сообщения
+	  	 	tx_mailbox.TDTR = 1;// n на_отправку
+	  	 	tx_mailbox.TDLR = keys_status;// d0-d3
+	  	 	tx_mailbox.TDHR = 0;// d4-d7
+
+	  	 	if(CAN_transmit(&tx_mailbox))sendTxPDO1 = 1;
+
+	  	  };
+
+	  // test
+
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+	  if(rx_msg){
+
+		  rx_msg--;
+
+
+		  switch(test){
+
+	  	  	  case 0:
+	  	  		  tft_command((rx_t1&0xff00)>>8);
+	  	  	  break;
+	  	  	  case 1:
+		  		tft_command((rx_t1&0xff00)>>8);
+		  		tft_data8((rx_t1&0x00ff0000)>>16);
+		  	  break;
+		  	  case 2:
+		  		tft_command((rx_t1&0xff00)>>8);
+		  		tft_data8((rx_t1&0x00ff0000)>>16);
+		  		tft_data8((rx_t1&0xFF000000)>>24);
+		  	  break;
+		  	  case 3:
+			  	tft_command((rx_t1&0xff00)>>8);
+			  	tft_data8((rx_t1&0x00ff0000)>>16);
+			  	tft_data8((rx_t1&0xFF000000)>>24);
+			  	tft_data8(rx_t2&0xFF);
+		  	  break;
+		  	  case 4:
+			  	tft_command((rx_t1&0xff00)>>8);
+			  	tft_data8((rx_t1&0x00ff0000)>>16);
+			  	tft_data8((rx_t1&0xFF000000)>>24);
+			  	tft_data8(rx_t2&0xFF);
+			  	tft_data8((rx_t2&0xFF00)>>8);
+
+		  	  break;
+		  	  case 5:
+			  	tft_command((rx_t1&0xff00)>>8);
+			  	tft_data8((rx_t1&0x00ff0000)>>16);
+			  	tft_data8((rx_t1&0xFF000000)>>24);
+			  	tft_data8(rx_t2&0xFF);
+			  	tft_data8((rx_t2&0xFF00)>>8);
+			  	tft_data8((rx_t2&0xFF0000)>>16);
+		  	  break;
+		  	  case 6:
+			  	tft_command((rx_t1&0xff00)>>8);
+			  	tft_data8((rx_t1&0x00ff0000)>>16);
+			  	tft_data8((rx_t1&0xFF000000)>>24);
+			  	tft_data8(rx_t2&0xFF);
+			  	tft_data8((rx_t2&0xFF00)>>8);
+			  	tft_data8((rx_t2&0xFF0000)>>16);
+			  	tft_data8((rx_t2&0xFF000000)>>24);
+		  	  break;
+		  	  case 7:
+		  		tft_data8((rx_t1&0xff00)>>8);
+			  	tft_data8((rx_t1&0x00ff0000)>>16);
+			  	tft_data8((rx_t1&0xFF000000)>>24);
+			  	tft_data8(rx_t2&0xFF);
+			  	tft_data8((rx_t2&0xFF00)>>8);
+			  	tft_data8((rx_t2&0xFF0000)>>16);
+			  	tft_data8((rx_t2&0xFF000000)>>24);
+		  	  break;
+		  	  case 8:
+				  tft_command(0x36);
+				  tft_data8((rx_t1&0xff00)>>8);
+				  Panel_win.color_background = ((rx_t1&0xFF000000)>>24)|(rx_t1&0x00FF0000)>>8;
+				  //tft_fast_clear(&Panel_win);
+				  //tft_init_widgets(&Panel_win,block_Widgets);
+		  	  break;
+		  	  case 9:
+
+		  		  if((rx_t1&0xff00)>>8 == 1){
+
+		  			  init_tft_display(init_r61581);
+
+		  		  }else if((rx_t1&0xff00)>>8 == 2){
+
+		  			  init_tft_display(r61581_v2);
+
+		  		  }else{
+
+		  			  init_tft_display(init_ili9486);
+
+		  		  };
+
+		  	  break;
+
+
+
+
+		  	  default:
+		  	  break;
+
+		  };
+
+
+
+	  };
+
+
+*/
+
+
+
+
+
+
+#ifdef  USE_FULL_ASSERT
+/**
+  * @brief  Reports the name of the source file and the source line number
+  *         where the assert_param error has occurred.
+  * @param  file: pointer to the source file name
+  * @param  line: assert_param error line source number
+  * @retval None
+  */
+
+#endif /* USE_FULL_ASSERT */
+
+/* ---------------- Zephyr: ранняя инициализация панели ----------------
+ * Вызывается из src/main.c до запуска CAN: порты GPIO для TFT, адрес узла и скорость из 74HC165,
+ * настройки по умолчанию. Возвращает скорость CAN в бит/с. */
+uint32_t panel_early_init(void){
+
+	RCC->AHBENR |= RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN;
+
+	GPIOA->MODER |= 0x145555;  GPIOA->OSPEEDR |= 0x3FFFF;
+	GPIOA->BSRR = pl_165 | sck_165;
+	GPIOB->MODER |= 0x5540;    GPIOB->OSPEEDR |= 0xFFD5;
+	GPIOB->BSRR = tft_RD|tft_WR|tft_RS|tft_CS|tft_RST;
+
+	default_load_ram((void*)&Stanok,(void*)&defStanok,sizeof(Stanok));
+
+	can_id = Read_addr_CAN();
+	can_speed = can_id&0x80?1:0;
+	can_id &= 0x7F;
+
+	idRxPDO1 = rxPDO1 + can_id;  idRxPDO2 = rxPDO2 + can_id;
+	idRxPDO3 = rxPDO3 + can_id;  idRxPDO4 = rxPDO4 + can_id;
+	idTxPDO1 = txPDO1 + can_id;  idTxPDO2 = txPDO2 + can_id;
+	idTxPDO3 = txPDO3 + can_id;  idTxPDO4 = txPDO4 + can_id;
+	idRxSDO = rxSDO + can_id;    idTxSDO = txSDO + can_id;
+	heartbroken = 0x700 + can_id;
+
+	return can_speed ? 1000000 : 500000;
+}
+
+/* Идентификаторы для фильтров приёма (NMT и объекты из настроек), без повторов */
+uint32_t panel_rx_ids(uint32_t *ids, uint32_t max){
+	const uint32_t cand[] = { 0, Stanok.id_matrix, Stanok.id_punch, Stanok.id_counter,
+				  Stanok.id_cylindr, Stanok.id_button };
+	uint32_t n = 0;
+	for(uint32_t i = 0; i < sizeof(cand)/sizeof(cand[0]); i++){
+		uint32_t dup = 0;
+		for(uint32_t k = 0; k < n; k++) if(ids[k] == cand[i]) dup = 1;
+		if(!dup && n < max) ids[n++] = cand[i];
+	}
+	return n;
+}
+
+void Error_Handler(void){ while(1){} }

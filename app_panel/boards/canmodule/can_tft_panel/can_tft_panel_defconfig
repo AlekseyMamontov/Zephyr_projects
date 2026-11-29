@@ -1,0 +1,5 @@
+# Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+# код ограничен разделом code_partition (124 КБ), последние 4 КБ - storage (NVS)
+CONFIG_USE_DT_CODE_PARTITION=y

@@ -1,0 +1,6 @@
+board:
+  name: can_tft_panel
+  full_name: CAN TFT Panel
+  vendor: canmodule
+  socs:
+    - name: stm32f072xb

@@ -1,0 +1,128 @@
+/*
+ * Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Плата сделана на основе usbcan_iso (тот же STM32F072CB, HSE 8 МГц -> PLL 48 МГц, CAN на PB8/PB9).
+ * USB и светодиоды убраны, добавлены пины панели: TFT 8080 (8 бит), 3 кнопки, 74HC165 с адресом узла.
+ */
+
+/dts-v1/;
+
+#include <st/f0/stm32f072Xb.dtsi>
+#include <st/f0/stm32f072c(8-b)tx-pinctrl.dtsi>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+	compatible = "canmodule,can-tft-panel";
+	model = "CAN TFT Panel";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &code_partition;
+		zephyr,canbus = &can1;
+	};
+
+	aliases {
+		watchdog0 = &iwdg;
+	};
+
+	/* 3 кнопки, активный уровень низкий (внешняя подтяжка к питанию, как в исходной прошивке) */
+	keys {
+		compatible = "gpio-keys";
+		debounce-interval-ms = <40>;
+
+		key_down: key_down {
+			gpios = <&gpiob 0 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_DOWN>;
+			label = "DOWN";
+		};
+
+		key_ok: key_ok {
+			gpios = <&gpiob 1 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_ENTER>;
+			label = "OK";
+		};
+
+		key_up: key_up {
+			gpios = <&gpiob 2 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_UP>;
+			label = "UP";
+		};
+	};
+
+	/* Пины, которыми драйвер TFT управляет напрямую через регистры GPIOA/GPIOB (см. panel_early_init) */
+	zephyr,user {
+		tft-data-gpios = <&gpioa 0 0>, <&gpioa 1 0>, <&gpioa 2 0>, <&gpioa 3 0>,
+				 <&gpioa 4 0>, <&gpioa 5 0>, <&gpioa 6 0>, <&gpioa 7 0>;
+		tft-rd-gpios  = <&gpiob 3 GPIO_ACTIVE_LOW>;
+		tft-wr-gpios  = <&gpiob 4 GPIO_ACTIVE_LOW>;
+		tft-rs-gpios  = <&gpiob 5 GPIO_ACTIVE_HIGH>;	/* 0 - команда, 1 - данные */
+		tft-cs-gpios  = <&gpiob 6 GPIO_ACTIVE_LOW>;
+		tft-rst-gpios = <&gpiob 7 GPIO_ACTIVE_LOW>;
+
+		/* 74HC165: адрес узла (младшие 7 бит) и бит выбора скорости CAN (старший) */
+		addr-data-gpios = <&gpioa 8 0>;
+		addr-pl-gpios   = <&gpioa 9 0>;
+		addr-sck-gpios  = <&gpioa 10 0>;
+	};
+};
+
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(8)>;
+	status = "okay";
+};
+
+&pll {
+	prediv = <1>;
+	mul = <6>;
+	clocks = <&clk_hse>;
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&pll>;
+	clock-frequency = <DT_FREQ_M(48)>;
+	ahb-prescaler = <1>;
+	apb1-prescaler = <1>;
+};
+
+&gpioa {
+	status = "okay";
+};
+
+&gpiob {
+	status = "okay";
+};
+
+&iwdg {
+	status = "okay";
+};
+
+&can1 {
+	pinctrl-0 = <&can_rx_pb8 &can_tx_pb9>;
+	pinctrl-names = "default";
+	bitrate = <500000>;
+	status = "okay";
+};
+
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* код: 124 КБ */
+		code_partition: partition@0 {
+			label = "code";
+			reg = <0x00000000 0x0001f000>;
+			read-only;
+		};
+
+		/* настройки (NVS): последние 4 КБ */
+		storage_partition: partition@1f000 {
+			label = "storage";
+			reg = <0x0001f000 0x00001000>;
+		};
+	};
+};
