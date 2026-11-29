@@ -6,16 +6,14 @@ A collection of standalone projects, drivers, and firmware examples for STM32 mi
 
 | Project | Description | Target Board / MCU |
 | :--- | :--- | :--- |
-| `project-name-1` | Brief description of what this project does | `nucleo_f411re` / STM32F411 |
-| `project-name-2` | Brief description of the second project | Custom board / STM32 |
-
----
+| [`app_panel`](./app_panel) | TFT display panel application | `can_tft_panel` (STM32F072) |
 
 ## Setting Up the Zephyr Environment (Ubuntu 24.04)
 
 If you do not have the Zephyr toolchain installed yet, follow these steps to set up the build environment on Ubuntu:
 
 ### 1. Install System Dependencies
+
 Update your system and install the required packages:
 
 ```bash
@@ -27,6 +25,7 @@ sudo apt install -y --no-install-recommends git cmake ninja-build gperf \
 ```
 
 ### 2. Create a Python Virtual Environment and Install `west`
+
 It is recommended to isolate Python dependencies inside a virtual environment:
 
 ```bash
@@ -36,6 +35,7 @@ pip install west
 ```
 
 ### 3. Initialize Zephyr Workspace and Install SDK
+
 Download the Zephyr source code, install Python requirements, and fetch the Zephyr SDK (compiler toolchain):
 
 ```bash
@@ -48,28 +48,30 @@ west sdk install
 ```
 
 > **Note:** Whenever you open a new terminal session to build a project, make sure to activate the virtual environment first:
+>
 > ```bash
 > source ~/zephyrproject/.venv/bin/activate
 > ```
 
----
-
 ## Building and Flashing a Project
 
 1. Clone this repository anywhere on your system:
+
    ```bash
    git clone https://github.com/AlekseyMamontov/Zephyr-projects.git
    cd Zephyr-projects
    ```
 
-2. Navigate to the desired project directory and run `west build` specifying your target board:
+2. Run `west build` from the repository root specifying the target board and project folder (for example, `app_panel`):
+
    ```bash
-   cd <project-folder>
-   west build -p always -b <board_name>
+   west build -p -b can_tft_panel app_panel
    ```
+
    *(If the project includes custom board definitions inside its own `boards/` folder, `west` will detect them automatically).*
 
 3. Flash the compiled firmware to the microcontroller:
+
    ```bash
    west flash
    ```
