@@ -19,6 +19,15 @@
 #ifndef INC_TFT_PANEL_8BIT_H_
 #define INC_TFT_PANEL_8BIT_H_
 
+// Pixel output functions can be kept in RAM (no flash wait states): Zephyr, CONFIG_TFT_RAMFUNC=y (file ramfunc.conf).
+// Without this option (and outside Zephyr) the macro is empty and the code stays in flash.
+#if defined(CONFIG_TFT_RAMFUNC)
+#include <zephyr/linker/sections.h>
+#define TFT_RAMFUNC __ramfunc
+#else
+#define TFT_RAMFUNC
+#endif
+
 #include <stdio.h>
 #include "tft_init_display.h"
 #include "fonts.h"
@@ -69,8 +78,8 @@
 #define color_FUCHSIA	0xF81F
 #define color_PURPLE	0x8010
 
-#define TEMP_MAX    999       // макс. отображаемая температура (поле из 3 цифр)
-#define TEMP_FAULT  0xFFFF    // нет данных / обрыв термопары
+#define TEMP_MAX    999       // maximum displayed temperature (a 3-digit field)
+#define TEMP_FAULT  0xFFFF    // no data / thermocouple break
 
 
 volatile uint16_t tft_pause_ms = 0;
@@ -89,6 +98,8 @@ struct tft_window {
 	uint16_t color_background;
 	uint16_t color_a_background;
 	const uint8_t *font;
+	uint8_t  scroll;       // 1 - hardware scrolling is on (see tft_scroll_enable)
+	uint16_t scroll_vsp;   // offset of the scroll area start inside the window, in frame memory lines
 
 };
 // sprite
@@ -270,20 +281,36 @@ void tft_data16_block (uint16_t* block, uint32_t size){
 
 };
 
-void tft_fast_fill_window(uint16_t color, uint32_t size){
+TFT_RAMFUNC void tft_fast_fill_window(uint16_t color, uint32_t size){
 
 	uint8_t data_MSB = color >> 8;
 	uint8_t data_LSB = color & 0xFF;
 
-	for(uint32_t i=0; i< size; i++){
+	if(data_MSB == data_LSB){          // high and low byte are equal (black 0x0000, white 0xFFFF and 254 more colors):
+									   // the data bus is set once, 4 writes per pixel instead of 6
+		TFT_BUS = data_MSB;
 
-			TFT_BUS = data_MSB;
-			GPIOB->BRR =  tft_WR;
-			GPIOB->BSRR = tft_WR;
-			TFT_BUS = data_LSB;
-			GPIOB->BRR =  tft_WR;
-			GPIOB->BSRR = tft_WR;
+		for(uint32_t i=0; i< size; i++){
 
+				GPIOB->BRR =  tft_WR;
+				GPIOB->BSRR = tft_WR;
+				GPIOB->BRR =  tft_WR;
+				GPIOB->BSRR = tft_WR;
+
+		};
+
+	}else{
+
+		for(uint32_t i=0; i< size; i++){
+
+				TFT_BUS = data_MSB;
+				GPIOB->BRR =  tft_WR;
+				GPIOB->BSRR = tft_WR;
+				TFT_BUS = data_LSB;
+				GPIOB->BRR =  tft_WR;
+				GPIOB->BSRR = tft_WR;
+
+		};
 	};
 };
 
@@ -311,7 +338,97 @@ void tft_fast_clear(struct tft_window* win){
 	tft_set_window(win);
 	tft_fast_fill_window(win->color_background,size);
 
-};
+}
+
+/*------------------------- Hardware scrolling (commands 33h and 37h) ---------------------------
+ * The controller (R61581, ILI9488/9486) scrolls vertically the frame memory area
+ * [TFA .. TFA+VSA) across the whole display width. The lines above (TFA) and below (BFA) stay fixed.
+ * A window with scrolling must span the whole display width, its height must be a whole number of text lines
+ * (font[1]); scrolling moves by one text line. Only one scroll area can be on at a time,
+ * call tft_scroll_disable() when the screen changes.
+ * In scrolling mode MADCTL (36h) bit B5 must be 0 (in your R61581 initialization it is 0). */
+
+#define TFT_LINES 480   // number of frame memory lines vertically
+
+static inline uint16_t tft_scroll_rows(struct tft_window* w){   // text lines in the window
+	return (w->image_y1 - w->image_y0 + 1) / w->font[1];
+}
+
+// y in window coordinates -> frame memory line number taking the current scroll offset into account
+static inline uint16_t tft_scroll_y(struct tft_window* w, uint16_t y){
+	uint16_t vsa = tft_scroll_rows(w) * w->font[1];
+	return w->image_y0 + ((y - w->image_y0) + w->scroll_vsp) % vsa;
+}
+
+// enable scrolling for the window: scroll area = whole text lines of the window, fixed above and below
+void tft_scroll_enable(struct tft_window* w){
+
+	uint16_t vsa = tft_scroll_rows(w) * w->font[1];
+	uint16_t tfa = w->image_y0;
+	uint16_t bfa = TFT_LINES - tfa - vsa;                // TFA + VSA + BFA = 480
+
+	tft_command(0x33);                                   // set_scroll_area
+	tft_data16(tfa); tft_data16(vsa); tft_data16(bfa);
+	tft_command(0x37);                                   // set_scroll_start: VSP - absolute frame memory line
+	tft_data16(tfa);
+
+	w->scroll_vsp = 0;
+	w->scroll = 1;
+	w->cursor_x = 0;
+	w->cursor_y = tft_scroll_rows(w) - 1;               // always write to the bottom line
+	tft_fast_clear(w);
+}
+
+// return the display to the normal mode (the whole memory is one fixed area)
+void tft_scroll_disable(struct tft_window* w){
+
+	tft_command(0x33);
+	tft_data16(0); tft_data16(TFT_LINES); tft_data16(0);
+	tft_command(0x37);
+	tft_data16(0);
+	w->scroll = 0;
+	w->scroll_vsp = 0;
+}
+
+// shift without clearing: the scroll area start moves one line down in memory (circularly), cursor to the start of the bottom line
+static inline void tft_scroll_shift(struct tft_window* w){
+
+	uint16_t h    = w->font[1];
+	uint16_t rows = tft_scroll_rows(w);
+	uint16_t vsa  = rows * h;
+
+	w->scroll_vsp += h;
+	if(w->scroll_vsp >= vsa) w->scroll_vsp = 0;
+	tft_command(0x37);
+	tft_data16(w->image_y0 + w->scroll_vsp);
+
+	w->cursor_x = 0;
+	w->cursor_y = rows - 1;                              // a new line is always at the bottom
+}
+
+// scroll the window text up by one line and clear the new bottom line with the background; the cursor goes to the last line
+void tft_scroll_line(struct tft_window* w){
+
+	uint16_t h    = w->font[1];
+	uint16_t y0   = w->image_y0 + w->scroll_vsp;         // top line of the area: it will become the bottom one
+	uint16_t x0   = w->image_x0, x1 = w->image_x1;
+
+	// 1. clear the line that will appear at the bottom (physically lines [y0 .. y0+h-1])
+	tft_command(0x2A); tft_data16(x0); tft_data16(x1);
+	tft_command(0x2B); tft_data16(y0); tft_data16(y0 + h - 1);
+	tft_command(0x2C);
+	tft_fast_fill_window(w->color_background, (uint32_t)(x1 - x0 + 1) * h);
+
+	// 2. shift
+	tft_scroll_shift(w);
+}
+
+// the same without clearing: the printed text must fully cover the new bottom line (up to the last cell, spaces too)
+void tft_scroll_next(struct tft_window* w){
+
+	tft_scroll_shift(w);
+}
+;
 
 
 //------------------- Init tft display ----------------------//
@@ -345,7 +462,43 @@ void init_tft_display(const uint8_t* buf){
 
 //----------------  Write char to window Screen Panel ---------------//
 
-void tft_write_char (struct tft_window *window,uint8_t symvol){
+// Fast variant of tft_write_char: only if the font color and the background color both have equal high and low bytes
+// (black 0x0000, white 0xFFFF, 0x1010, 0x0303 and 250 more colors). One bus write and 4 strobes per pixel instead of 6 writes. The condition is checked in tft_put_char (once per character).
+TFT_RAMFUNC void tft_write_char_fast (struct tft_window *window,uint8_t symvol){
+
+	uint8_t color = window->color_font >> 8;
+	uint8_t background = window->color_background >> 8;
+
+	uint16_t  sizeXfont = *(window->font);
+	uint16_t  colXbayt = sizeXfont/8;
+	uint16_t  sizeYfont = window->font[1];
+
+	const uint8_t*  mem_znak = window->font + 2;
+			  mem_znak +=(symvol*sizeYfont*colXbayt);
+	uint8_t   data, mask_data;
+
+	for( uint8_t n=0; n < sizeYfont; n++){
+
+		for (uint8_t l=0; l < colXbayt; l++){
+
+			data = *mem_znak;
+			mask_data = 0x80;
+
+			for (uint8_t i=0; i<8 ; i++){
+
+				TFT_BUS = (data & mask_data) ? color : background;
+				GPIOB->BRR =  tft_WR;
+				GPIOB->BSRR = tft_WR;
+				GPIOB->BRR =  tft_WR;
+				GPIOB->BSRR = tft_WR;
+				mask_data >>= 1;
+			};
+		mem_znak ++;
+		};
+	};
+};
+
+TFT_RAMFUNC void tft_write_char (struct tft_window *window,uint8_t symvol){
 
 	uint8_t color_msb = window->color_font >> 8;
 	uint8_t color_lsb = window->color_font & 0xFF;
@@ -359,6 +512,7 @@ void tft_write_char (struct tft_window *window,uint8_t symvol){
 	const uint8_t*  mem_znak = window->font + 2;
 			  mem_znak +=(symvol*sizeYfont*colXbayt);
     uint8_t   data, mask_data;
+
 
 		for( uint8_t n=0; n < sizeYfont; n++){
 
@@ -394,6 +548,13 @@ void tft_write_char (struct tft_window *window,uint8_t symvol){
 			};
 	  };
 };
+// Choice of the character output variant: colors with equal bytes - fast, otherwise normal (one comparison per character)
+static inline void tft_put_char(struct tft_window *window,uint8_t symvol){
+	if(((window->color_font ^ (window->color_font >> 8)) | (window->color_background ^ (window->color_background >> 8))) & 0xFF)
+		tft_write_char(window, symvol);
+	else
+		tft_write_char_fast(window, symvol);
+}
 //----------------  Write char to window Screen Panel ---------------//
 
 void tft_write_char_alpha (struct tft_window *window,uint8_t symvol,uint8_t asymvol){
@@ -481,13 +642,24 @@ uint16_t x0,x1,y0,y1;
 	y0 = (window->font[1])*(window->cursor_y)+(window->image_y0);
 	y1 = y0 + ((window->font[1])-1);
 
-		if(y1 > window->image_y1 ){	y0 = window->image_y0;
-									y1 = y0 + ((window->font[1])-1);
-									window->cursor_y = 0;
-								};
+		if(y1 > window->image_y1 ){
+		if(window->scroll){                     // scrolling: text one line up, write to the last line
+			tft_scroll_line(window);
+			y0 = (window->font[1])*(window->cursor_y)+(window->image_y0);
+			y1 = y0 + ((window->font[1])-1);
+		}else{                                  // without scrolling: as before, from the start of the window
+			y0 = window->image_y0;
+			y1 = y0 + ((window->font[1])-1);
+			window->cursor_y = 0;
+		};
+	};
+	if(window->scroll){                         // text line -> frame memory line taking the scroll into account
+		y0 = tft_scroll_y(window,y0);
+		y1 = y0 + ((window->font[1])-1);
+	};
 	if(symvol >= 0x20){
 
-		//временно
+		//temporary
 		if(window->font == number32pt){
 			symvol = (symvol>0x2F && symvol<0x40)? symvol-0x0f :  0x20 ;
 		}
@@ -502,7 +674,10 @@ uint16_t x0,x1,y0,y1;
     	tft_data16(y1);
     	tft_command(0x2C);
 
-    	tft_write_char(window, symvol);
+    	if(symvol == 0)                          // space: the cell is filled with the background quickly, without walking over the glyph pixels
+    		tft_fast_fill_window(window->color_background, (uint32_t)(window->font[0]) * (window->font[1]));
+    	else
+    		tft_put_char(window, symvol);
 
 	};
 
@@ -530,10 +705,21 @@ uint8_t symvol = *buf;
 	y0 = (window->font[1])*(window->cursor_y)+(window->image_y0);
 	y1 = y0 + ((window->font[1])-1);
 
-		if(y1 > window->image_y1 ){	y0 = window->image_y0;
-									y1 = y0 + ((window->font[1])-1);
-									window->cursor_y = 0;
-								};
+		if(y1 > window->image_y1 ){
+		if(window->scroll){                     // scrolling: text one line up, write to the last line
+			tft_scroll_line(window);
+			y0 = (window->font[1])*(window->cursor_y)+(window->image_y0);
+			y1 = y0 + ((window->font[1])-1);
+		}else{                                  // without scrolling: as before, from the start of the window
+			y0 = window->image_y0;
+			y1 = y0 + ((window->font[1])-1);
+			window->cursor_y = 0;
+		};
+	};
+	if(window->scroll){                         // text line -> frame memory line taking the scroll into account
+		y0 = tft_scroll_y(window,y0);
+		y1 = y0 + ((window->font[1])-1);
+	};
 	if(symvol >= 0x20){
 
 	//symvol = symvol - 0x20;
@@ -547,7 +733,7 @@ uint8_t symvol = *buf;
     	tft_command(0x2C);
 
 
-	tft_write_char(window, symvol);
+	tft_put_char(window, symvol);
 
 	};
 
@@ -573,10 +759,21 @@ uint16_t x0,x1,y0,y1;
 	y0 = (window->font[1])*(window->cursor_y)+(window->image_y0);
 	y1 = y0 + ((window->font[1])-1);
 
-		if(y1 > window->image_y1 ){	y0 = window->image_y0;
-									y1 = y0 + ((window->font[1])-1);
-									window->cursor_y = 0;
-								};
+		if(y1 > window->image_y1 ){
+		if(window->scroll){                     // scrolling: text one line up, write to the last line
+			tft_scroll_line(window);
+			y0 = (window->font[1])*(window->cursor_y)+(window->image_y0);
+			y1 = y0 + ((window->font[1])-1);
+		}else{                                  // without scrolling: as before, from the start of the window
+			y0 = window->image_y0;
+			y1 = y0 + ((window->font[1])-1);
+			window->cursor_y = 0;
+		};
+	};
+	if(window->scroll){                         // text line -> frame memory line taking the scroll into account
+		y0 = tft_scroll_y(window,y0);
+		y1 = y0 + ((window->font[1])-1);
+	};
 	if(symvol >= 0x20){
 
 	symvol = symvol - 0x20;
@@ -759,6 +956,7 @@ void tft_sprite_RGB565(struct tft_window *window,struct tft_sprite *sprite){
 //---------------------------- Widgets ----------------------//
 
 #define FUNC 0x1b
+#define SKIP 0x01                 // single byte (outside the FUNC command): skip the cell without drawing anything (cursor +1)
 #define FUNCs(b) FUNC,b
 #define SET_background 0x01
 #define SET_font_color 0x02
@@ -825,6 +1023,27 @@ void tft_sprite_RGB565(struct tft_window *window,struct tft_sprite *sprite){
 #define CLEAR_TFT 0x1D
 #define fCLEAR_TFT FUNC,CLEAR_TFT
 
+// hardware scrolling of the window (see tft_scroll_enable): on / off
+#define SCROLL_ON  0x1E
+#define SCROLL_OFF 0x1F
+#define fSCROLL_ON  FUNC,SCROLL_ON
+#define fSCROLL_OFF FUNC,SCROLL_OFF
+#define SCROLL_LINE 0x20          // scroll the window one line up, cursor to the start of the bottom line
+#define fSCROLL_LINE FUNC,SCROLL_LINE
+#define SCROLL_NEXT 0x21          // the same without clearing the line: the text must take the whole line (spaces too)
+#define fSCROLL_NEXT FUNC,SCROLL_NEXT
+
+// CAN frame viewer line (code_block of a dynamic widget): one line per frame, all text is written by widget_print_view_can:
+//   [scroll without clearing] ID:02B D:8 7E 2F 5D 1E 50 BB E0 73 [spaces to the end of the line]
+// ("ID:" and "D:" on a colored background; ID of 3 or 8 digits). The line is not cleared, so the text takes all window columns: spaces are printed.
+// The buffer (screen_view_can_line) holds the ready beginning "[scroll] [background] ID: [background back]", the ID digits start at VIEW_CAN_ID_POS
+#define VIEW_CAN_ID_POS    13          // position of the first ID digit: 2 (scroll) + 2 (SAVE) + 4 (SET) + 3 ("ID:") + 2 (LOAD)
+#define VIEW_CAN_LINE_SIZE 64          // worst case about 57: 13 + 18 + data (up to 24) + spaces to the end of the line (up to 40 columns)
+#define VIEW_CAN_COLOR_ID_HI 0x10      // background of "ID:": dark blue 0x1010
+#define VIEW_CAN_COLOR_ID_LO 0x10
+#define VIEW_CAN_COLOR_D_HI  0x03      // background of "D:":  dark green 0x0303
+#define VIEW_CAN_COLOR_D_LO  0x03
+
 
 
 
@@ -850,6 +1069,10 @@ void tft_print_widget(struct TFT_panel* panel, uint8_t num){
 	 if (*text >= 0x20){
 
 		tft_terminal_print(window,*text);
+
+		}else if(*text == SKIP){
+
+		tft_terminal_print(window,SKIP);      // < 0x20: the character is not drawn, the cursor advances (with wrap at the width)
 
 		}else if(*text == FUNC){
 			text++;
@@ -914,6 +1137,10 @@ void tft_print_widget(struct TFT_panel* panel, uint8_t num){
 									tft_sprite_RGB565(window,*(widget->image_block + (*text)));
 									break;
 					case CLEAR_TFT: tft_fast_clear(window);break;
+					case SCROLL_ON:  tft_scroll_enable(window); break;
+					case SCROLL_OFF: tft_scroll_disable(window); break;
+					case SCROLL_LINE: tft_scroll_line(window); break;
+					case SCROLL_NEXT: tft_scroll_next(window); break;
 
 
 
@@ -1093,6 +1320,67 @@ void dynamic_build_widgets(struct TFT_panel* panel){
 	};
 
 };
+
+/*------------------ Widget: log of received CAN frames -----------------
+ * Dynamic widget. The line buffer (code_block, see screen_view_can_line in tft_widgets.h) already holds the beginning of the line and the scroll command; the rest is written per frame:
+ *   ID : 0x100  DLC:8
+ *   20 20 20 20 20 20 20 20
+ * and fSCROLL_LINE commands before each line. For each frame the function changes only the ID digits, the DLC digit and the data
+ * bytes and calls tft_print_widget once. The text is always printed to the bottom line of the window.
+ * An ID up to 0x7FF has 3 digits, larger has 8; the tail is written after the ID digits for each frame.
+ * Bytes are separated by spaces if the window line holds 3*DLC-1 characters, otherwise they are packed. */
+
+struct
+w_view_can_frame{
+	uint32_t id;
+	uint8_t  ext;            // 1 - extended ID
+	uint8_t  dlc;
+	uint8_t  data[8];
+	uint8_t* text;           // VIEW_CAN_LINE_SIZE buffer (RAM, this is the widget's code_block)
+	struct
+	TFT_panel* panel;
+	uint8_t  num_widget;
+};
+
+static inline uint8_t tft_hex(uint8_t v){ v &= 0x0F; return v < 10 ? '0' + v : 'A' + v - 10; }
+
+void widget_print_view_can(void* str){
+
+	struct w_view_can_frame* f = (struct w_view_can_frame*)str;
+	if(f == NULL || f->text == NULL || f->panel == NULL) return;
+
+	struct tft_window* w = (*(f->panel->screens->widgets + f->num_widget))->window;
+	uint8_t* b   = f->text;
+	uint8_t* p;
+	uint8_t  i;
+	uint8_t  dlc = f->dlc > 8 ? 8 : f->dlc;
+	uint8_t  nd  = (f->ext || f->id > 0x7FF) ? 8 : 3;   // an extended frame has 8 digits, even if ID <= 0x7FF
+	uint8_t  cols = (w->image_x1 - w->image_x0 + 1) / w->font[0];
+
+	// beginning of the line (scroll and "ID:" on a colored background) is already in the buffer. Write: ID digits, "D:" on a colored background, DLC, data,
+	// then spaces to the end of the line (the line is not cleared on scroll, the whole row must be covered)
+	uint8_t  n = 3;                       // cells used: "ID:"
+	uint8_t* end = b + VIEW_CAN_LINE_SIZE - 1;
+	p = b + VIEW_CAN_ID_POS;
+	for(i = 0; i < nd; i++){ *p++ = tft_hex(f->id >> (4 * (nd - 1 - i))); n++; }
+	*p++ = ' '; n++;
+	*p++ = FUNC; *p++ = SET_background; *p++ = VIEW_CAN_COLOR_D_HI; *p++ = VIEW_CAN_COLOR_D_LO;
+	*p++ = 'D'; *p++ = ':'; n += 2;
+	*p++ = FUNC; *p++ = LOAD_background;
+	*p++ = '0' + dlc; n++;
+	if(dlc){
+		uint8_t spaced = (cols >= nd + 7 + 3 * dlc);   // "ID:" + ID + space + "D:" + DLC + bytes with spaces
+		for(i = 0; i < dlc; i++){
+			if(spaced){ *p++ = ' '; n++; }
+			*p++ = tft_hex(f->data[i] >> 4);
+			*p++ = tft_hex(f->data[i]);
+			n += 2;
+		}
+	}
+	while((n % cols) != 0 && p < end){ *p++ = ' '; n++; }   // pad with spaces to the end of the line
+	*p = 0;
+	tft_print_widget(f->panel, f->num_widget);
+}
 
 /*----------------------- Menu widget -----------------*/
 

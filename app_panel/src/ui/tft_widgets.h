@@ -357,13 +357,12 @@ w_widget_menu0={
 };
 
 /*------------------------------------ Widget NO CAN CONNECT ------------------------------------*/
-
-// те же 20 знакомест и тот же фон, что у строки меню: сообщение полностью заменяет подсказки кнопок
+// the same 20 cells as the menu line: white text on a red background fully replaces the key hints
 const static uint8_t
 screen1_nocan_code[]={
-		fSET_cursorXY(0,19),fSAVE_background,fSET_background(0x01,0x28),fSET_font_color(0xF8,0x00),
+		fSET_cursorXY(0,19),fSAVE_background,fSET_background(0xF8,0x00),
 		0x20,'n','o',0x20,'c','a','n',0x20,'c','o','n','n','e','c','t',0x20,0x20,0x20,0x20,0x20,
-		fSET_font_color(0xFF,0xFF),fLOAD_background,
+		fLOAD_background,
 		0,0,0
 };
 #define NOCAN_BUILD 16
@@ -566,7 +565,7 @@ struct tft_widget* Screen_1_widgets[]={
 		&w_V220,			// 13 220V
 		&w_button,			// BUTTON 14
 		&W_ErrorTFT,		// SENSOR 15
-		&w_widget_nocan		// NOCAN_BUILD 16: сообщение вместо строки меню (рисуется из main)
+		&w_widget_nocan		// NOCAN_BUILD 16: message instead of the menu line (drawn from main)
 };
 
 uint8_t screen1_build[]={0,3,4,7,8,9,10,11,12,13,14,15};
@@ -728,7 +727,7 @@ struct tft_widget w_str200x140={
 };
 
 #define MENU_MANUAL 7
-const static uint8_t MENU_manual[]={fSET_cursorXY(0,8),' ',Н,а,л,а,ш,т,о,в,а,н,и,й,' ',' ',' ',' ',' ',' ',' ',0,0};// Налаштований
+const static uint8_t MENU_manual[]={fSET_cursorXY(0,8),' ',Н,а,л,а,ш,т,о,в,а,н,и,й,' ',' ',' ',' ',' ',' ',' ',0,0};// Custom
 struct tft_widget w_strManual={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -740,7 +739,7 @@ struct tft_widget w_strManual={
 
 
 #define MENU_TEMP_Matrix 8
-const static uint8_t MENU_temp_matrix[]={fSET_cursorXY(0,12),' ',Т,'-',р,е,г,у,л,я,т,о,р,' ',м,а,т,р,и,ц,я,0,0};//Т-регулятор матриця
+const static uint8_t MENU_temp_matrix[]={fSET_cursorXY(0,12),' ',Т,'-',р,е,г,у,л,я,т,о,р,' ',м,а,т,р,и,ц,я,0,0};//T-controller die
 struct tft_widget w_temp_matrix={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -751,7 +750,7 @@ struct tft_widget w_temp_matrix={
 };
 
 #define MENU_TEMP_punch 9
-const static uint8_t MENU_temp_punch[]={fSET_cursorXY(0,13),' ',Т,'-',р,е,г,у,л,я,т,о,р,' ',п,у,а,н,с,о,н,0,0};//Т-регулятор матриця
+const static uint8_t MENU_temp_punch[]={fSET_cursorXY(0,13),' ',Т,'-',р,е,г,у,л,я,т,о,р,' ',п,у,а,н,с,о,н,0,0};//T-controller die
 struct tft_widget w_temp_punch={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -762,7 +761,7 @@ struct tft_widget w_temp_punch={
 };
 
 #define MENU_RELE_delay 10
-const static uint8_t MENU_releD[]={fSET_cursorXY(0,14),' ',Р,е,л,е,' ',з,а,т,р,и,м,к,и,' ',' ',' ',' ',' ',' ',0,0};//Т-регулятор матриця
+const static uint8_t MENU_releD[]={fSET_cursorXY(0,14),' ',Р,е,л,е,' ',з,а,т,р,и,м,к,и,' ',' ',' ',' ',' ',' ',0,0};//T-controller die
 struct tft_widget w_releD={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -774,7 +773,7 @@ struct tft_widget w_releD={
 
 
 #define MENU_COUNT 11
-const static uint8_t MENU_count[]={fSET_cursorXY(0,15),' ',Л,'i',ч,'i',л,ь,н,и,к,' ',п,р,о,д,у,к,ц,'i',ї,0,0};//Лічильник продукції
+const static uint8_t MENU_count[]={fSET_cursorXY(0,15),' ',Л,'i',ч,'i',л,ь,н,и,к,' ',п,р,о,д,у,к,ц,'i',ї,0,0};//Product counter
 struct tft_widget w_count={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -784,7 +783,7 @@ struct tft_widget w_count={
 	.func = widget_txt_simple,
 };
 #define MENU_PNEVMO 12
-const static uint8_t MENU_pnevmo[]={fSET_cursorXY(0,16),' ',П,н,е,в,м,о,ц,и,л,'i',н,д,р,' ',' ',' ',' ',' ',' ',0,0};//Лічильник продукції
+const static uint8_t MENU_pnevmo[]={fSET_cursorXY(0,16),' ',П,н,е,в,м,о,ц,и,л,'i',н,д,р,' ',' ',' ',' ',' ',' ',0,0};//Product counter
 struct tft_widget w_pnevmo={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -794,7 +793,7 @@ struct tft_widget w_pnevmo={
 	.func = widget_txt_simple,
 };
 #define MENU_230Volt 13
-const static uint8_t MENU_230volt[]={fSET_cursorXY(0,17),' ',Н,а,п,р,у,г,а,' ','2','3','0',В,' ',' ',' ',' ',' ',' ',' ',0,0};//Лічильник продукції
+const static uint8_t MENU_230volt[]={fSET_cursorXY(0,17),' ',Н,а,п,р,у,г,а,' ','2','3','0',В,' ',' ',' ',' ',' ',' ',' ',0,0};//Product counter
 struct tft_widget w_230volt={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -805,7 +804,7 @@ struct tft_widget w_230volt={
 };
 
 #define MENU_SAVE_EXIT 14
-const static uint8_t MENU_save_exit[]={fSET_cursorXY(0,18),' ',З,б,е,р,е,г,т,и,' ',т,а,' ',в,и,й,т,и,' ',' ',0,0};//Зберегти та вийти
+const static uint8_t MENU_save_exit[]={fSET_cursorXY(0,18),' ',З,б,е,р,е,г,т,и,' ',т,а,' ',в,и,й,т,и,' ',' ',0,0};//Save and exit
 struct tft_widget w_save_exit={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -815,7 +814,7 @@ struct tft_widget w_save_exit={
 	.func = widget_txt_simple,
 };
 #define MENU_EXIT 15
-const static uint8_t MENU_exit[]={fSET_cursorXY(0,19),' ',В,и,й,т,и,' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};//Вийти
+const static uint8_t MENU_exit[]={fSET_cursorXY(0,19),' ',В,и,й,т,и,' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};//Exit
 struct tft_widget w_exit={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -865,6 +864,185 @@ Screen_gm={
 
 };
 
+
+
+
+////////////////////////////////// SCREEN LOG: terminal of received CAN frames //////////////////////////////////
+/* Screen: title (line 0) and hint (line 19) in console18pt, between them a scroll area in console8pt
+ * (8x11, 40 columns, 39 lines; the fixed bottom strip is 27 frame lines including the hint). The title and the hint are one static widget, at its end fCALL_Widget_block
+ * turns scrolling on; then the dynamic widget prints the frames, always to the bottom line of the area. */
+
+struct tft_window View_can_full_win={           // whole screen: the page
+	.image_x0 = 0,   .image_y0 = 0,
+	.image_x1 = 0x13F, .image_y1 = 0x1dF,
+	.cursor_x = 0,   .cursor_y = 0,
+	.color_font = color_WHITE, .color_background = color_BLACK,
+	.font = console18pt,
+};
+
+struct tft_window View_can_win={                // scroll area (y 24..455): font 8x11, 40 columns, 39 text lines
+	.image_x0 = 0,   .image_y0 = 24,
+	.image_x1 = 0x13F, .image_y1 = 24 + 18*24 - 1,
+	.cursor_x = 0,   .cursor_y = 0,
+	.color_font = color_WHITE, .color_background = color_BLACK,
+	.font = console8pt,
+};
+
+#define VIEW_CAN_SCROLL_ON_WIDGET   1
+#define VIEW_CAN_LINE_WIDGET        2
+#define VIEW_CAN_SCROLL_OFF_WIDGET  3
+#define VIEW_CAN_COUNT_WIDGET       4
+
+// 0: page = title + hint + scrolling on (calls widget 1)
+const static uint8_t
+screen_view_can_page[]={
+		fSET_cursorXY(0,0),fSAVE_background,fSET_background(0x01,0x28),
+		' ','C','A','N',' ','R','X',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',
+		fLOAD_background,
+		fSET_cursorXY(0,19),fSAVE_background,fSET_background(0x01,0x28),
+		' ','O','K',' ',' ',В,и,й,т,и,' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',
+		fLOAD_background,
+		fCALL_Widget_block(VIEW_CAN_SCROLL_ON_WIDGET),
+		0,0};
+
+const static uint8_t screen_view_can_scroll_on[] ={fSCROLL_ON,0,0};    // window View_can_win
+const static uint8_t screen_view_can_scroll_off[]={fSCROLL_OFF,0,0};
+
+// line buffer: the beginning "[scroll without clearing] ID: on a colored background" is ready, the rest (ID digits, "D:", DLC, data, spaces) is written by widget_print_view_can
+uint8_t screen_view_can_line[VIEW_CAN_LINE_SIZE]={fSCROLL_NEXT,fSAVE_background,
+		fSET_background(VIEW_CAN_COLOR_ID_HI,VIEW_CAN_COLOR_ID_LO),'I','D',':',fLOAD_background,0};
+
+struct tft_widget w_view_can_page={ .status = 0x01, .window = &View_can_full_win, .text_block = NULL,
+		.code_block = screen_view_can_page, .data = NULL, .func = NULL };
+struct tft_widget w_view_can_scroll_on ={ .status = 0x00, .window = &View_can_win, .text_block = NULL,
+		.code_block = screen_view_can_scroll_on,  .data = NULL, .func = NULL };
+struct tft_widget w_view_can_scroll_off={ .status = 0x00, .window = &View_can_win, .text_block = NULL,
+		.code_block = screen_view_can_scroll_off, .data = NULL, .func = NULL };
+
+struct w_view_can_frame view_can_frame={
+	.text = screen_view_can_line,
+	.panel = &TFT_CAN_module,
+	.num_widget = VIEW_CAN_LINE_WIDGET,
+};
+
+struct tft_widget w_view_can_line={             // dynamic: status = 1 -> print the frame from view_can_frame
+	.status = 0,
+	.window = &View_can_win,
+	.text_block = NULL,
+	.code_block = screen_view_can_line,
+	.data = &view_can_frame,
+	.func = widget_print_view_can,
+};
+
+uint32_t view_can_rx_count, view_can_lost_base, view_can_shown_n, view_can_shown_l, view_can_last_ms;
+
+// received frame -> log widget (printed at the next dynamic_build_widgets)
+void view_can_put(const struct CAN_frame* f){
+
+	view_can_frame.id  = f->id;
+	view_can_frame.ext = f->ext;
+	view_can_frame.dlc = f->dlc > 8 ? 8 : f->dlc;
+	for(uint8_t i = 0; i < 8; i++) view_can_frame.data[i] = ((const uint8_t*)f->msg)[i];
+	w_view_can_line.status = 1;
+	view_can_rx_count++;
+}
+
+/*--- Counters in the title: N - frames received since entering the screen, L - lost (receive queue overflow, 999 = 999 or more) ---*/
+extern uint32_t panel_rx_lost(void);   // src/main.c: how many frames did not fit into the receive queue
+extern uint8_t  panel_rx_idle(void);   // src/main.c: 1 - the receive queue is empty
+extern uint32_t panel_ms(void);        // src/main.c: time, ms
+
+// the digits N:00000 and L000 change in place; positions: 10 (FUNC,SET_cursorXY,x,y + FUNC,SAVE_background + FUNC,SET_background,a,b), N=10..11, digits 12..16, L=18, digits 19..21
+#define VIEW_CAN_COUNT_N_POS 12
+#define VIEW_CAN_COUNT_L_POS 19
+uint8_t screen_view_can_count[]={
+		fSET_cursorXY(8,0),fSAVE_background,fSET_background(0x01,0x28),
+		'N',':','0','0','0','0','0',' ','L','0','0','0',
+		fLOAD_background,0,0};
+
+static void view_can_digits(uint8_t* p, uint32_t v, uint8_t n){ while(n){ n--; p[n] = '0' + v % 10; v /= 10; } }
+
+void widget_print_view_can_count(void* str){
+	uint32_t lost = panel_rx_lost() - view_can_lost_base;
+	if(lost > 999) lost = 999;
+	view_can_digits(screen_view_can_count + VIEW_CAN_COUNT_N_POS, view_can_rx_count % 100000, 5);
+	view_can_digits(screen_view_can_count + VIEW_CAN_COUNT_L_POS, lost, 3);
+	view_can_shown_n = view_can_rx_count;
+	view_can_shown_l = lost;
+	tft_print_widget(&TFT_CAN_module, VIEW_CAN_COUNT_WIDGET);
+}
+
+struct tft_widget w_view_can_count={            // dynamic: status = 1 -> redraw the counters
+	.status = 0,
+	.window = &View_can_full_win,
+	.text_block = NULL,
+	.code_block = screen_view_can_count,
+	.data = &view_can_rx_count,
+	.func = widget_print_view_can_count,
+};
+
+// viewer mode: the frame is printed immediately (without the dynamic widget queue), the main loop does nothing else
+void view_can_show(const struct CAN_frame* f){
+	view_can_put(f);
+	w_view_can_line.status = 0;
+	widget_print_view_can(&view_can_frame);
+}
+
+// enter the screen: reset the counters (losses are counted from the current value)
+void view_can_enter(void){
+	view_can_rx_count = 0;
+	view_can_lost_base = panel_rx_lost();
+	view_can_shown_n = 0xFFFFFFFF;               // force a redraw
+	view_can_last_ms = panel_ms();
+	w_view_can_count.status = 1;
+}
+
+// call on every pass of the main loop: the counters are drawn only when the receive queue is empty, at most 10 times per second
+void view_can_tick(void){
+	if(!panel_rx_idle()) return;
+	uint32_t now = panel_ms();
+	if(now - view_can_last_ms < 100) return;
+	uint32_t lost = panel_rx_lost() - view_can_lost_base;
+	if(lost > 999) lost = 999;
+	if(view_can_rx_count == view_can_shown_n && lost == view_can_shown_l) return;
+	view_can_last_ms = now;
+	w_view_can_count.status = 1;
+}
+
+// no frames: update the N/L counters (drawn immediately, in viewer mode the main loop does not call dynamic_build_widgets)
+void view_can_idle(void){
+	view_can_tick();
+	if(w_view_can_count.status){
+		w_view_can_count.func(w_view_can_count.data);
+		w_view_can_count.status = 0;
+	}
+}
+
+const static
+struct tft_widget* Screen_view_can_widgets[]={
+		&w_view_can_page,         // 0
+		&w_view_can_scroll_on,    // 1  VIEW_CAN_SCROLL_ON_WIDGET
+		&w_view_can_line,         // 2  VIEW_CAN_LINE_WIDGET
+		&w_view_can_scroll_off,   // 3  VIEW_CAN_SCROLL_OFF_WIDGET
+		&w_view_can_count,        // 4  VIEW_CAN_COUNT_WIDGET
+};
+
+uint8_t screen_view_can_build[]={0};            // one page, scrolling is switched on inside it
+uint8_t screen_view_can_dynamic[]={VIEW_CAN_LINE_WIDGET,VIEW_CAN_COUNT_WIDGET};
+void Screen_view_can_keys(struct TFT_panel* tft);
+
+const struct tft_screen
+Screen_view_can={
+	    .widgets = Screen_view_can_widgets,
+		.n_widgets = sizeof(Screen_view_can_widgets)/sizeof(Screen_view_can_widgets[0]),
+	    .build_widgets = screen_view_can_build,
+	    .n_build_widgets = sizeof(screen_view_can_build),
+	    .dynamic_widgets = screen_view_can_dynamic,
+	    .n_dynamic_widgets = sizeof(screen_view_can_dynamic),
+		.func_keys = Screen_view_can_keys,
+	    .next = &Screen1,
+	    .prev = NULL,
+};
 
 
 

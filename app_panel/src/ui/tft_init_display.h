@@ -165,7 +165,7 @@ STOP_INIT,00
  #include "init_r61581.h"
 
 
- #define MAX_info_block 20 // максимальное количество информационных блоков
+ #define MAX_info_block 20 // maximum number of information blocks
 
 
 
@@ -191,36 +191,36 @@ STOP_INIT,00
  };
 
  //--------------------------------------------------------------------//
- // Блок отвечает за отображение статической и динамической информации //
+ // The block is responsible for displaying static and dynamic information //
  //-------------------------------------------------------------------//
- #define MAX_change_block 7  // максимальное количество изменяемых
- 							// значений в блоке
+ #define MAX_change_block 7  // maximum number of changeable
+ 							// values in a block
  struct TFT_info_block{
  	uint8_t lock_block;
- 	uint8_t *init_block;    // массив статического отображения информации
+ 	uint8_t *init_block;    // array for static display of information
 
- 	uint8_t *visible_block[MAX_change_block]; // изменения в блоке, n > 0 зайти в блок и изменить информацию на экране.
- 											  // n>2..255 зизменить с задержкой n-циклов
+ 	uint8_t *visible_block[MAX_change_block]; // changes in the block, n > 0: enter the block and change the information on the screen.
+ 											  // n>2..255: change with a delay of n cycles
 
- 	uint8_t *change_block[MAX_change_block];  // параметры (курсор. шрифт) где  находится на экране изменияемый текст
- 	uint8_t *change_text[MAX_change_block];   // указатель на блок где находится отображаемый текст
- 	uint8_t *new_change_txt[MAX_change_block];// новый текст - текст, показание температуры и др датчиков
- 	uint8_t lock_change;                      // тtf_fast  выставляет номер блока который выводит на экран на данный момент.
- 											  // 0 - его здесь нет ))
+ 	uint8_t *change_block[MAX_change_block];  // parameters (cursor, font) of where the changeable text is on the screen
+ 	uint8_t *change_text[MAX_change_block];   // pointer to the block that holds the displayed text
+ 	uint8_t *new_change_txt[MAX_change_block];// new text: text, temperature and other sensor readings
+ 	uint8_t lock_change;                      // tft_fast sets the number of the block that is currently being drawn on the screen.
+ 											  // 0 - not here ))
 
- 	uint8_t N_change_block; 		// количество изменяемых параметров.
- 	uint8_t N_fast_change_block	; 	// количество быстро изменяемых значений в этом блоке
- 								    // берется с начала списка n- штук на вывод
- 	uint8_t N_change_char_text[MAX_change_block]; // количество символ в строке
+ 	uint8_t N_change_block; 		// number of changeable parameters.
+ 	uint8_t N_fast_change_block	; 	// number of fast-changing values in this block
+ 								    // taken from the start of the list, n items to output
+ 	uint8_t N_change_char_text[MAX_change_block]; // number of characters in the line
 
 
- 	uint8_t pin[MAX_change_block]; // пин для  индикатора, счетчика и т.п. за котором он следит
- 	uint8_t pin_previous_values[MAX_change_block]; // предыдущие значение этого пина
+ 	uint8_t pin[MAX_change_block]; // pin for an indicator, counter, etc. that it watches
+ 	uint8_t pin_previous_values[MAX_change_block]; // previous value of this pin
 
  	uint16_t indikator_on_color[MAX_change_block];
  	uint16_t indikator_off_color[MAX_change_block];
 
-    void (*Change_InfoBlock[MAX_change_block])(struct TFT_screen_panel *panel, int, int ); // обработка данных в этом блоке
+    void (*Change_InfoBlock[MAX_change_block])(struct TFT_screen_panel *panel, int, int ); // data processing in this block
     uint8_t (*get_pin)(uint8_t);
  };
 
@@ -705,7 +705,7 @@ STOP_INIT,00
 
  					case SET_fontNumber:
  					panel->window->font = number20pt;
- 					//printf("Массив %d \n", i);
+ 					//printf("Array %d \n", i);
  					break;
 
  					case 0x0D :

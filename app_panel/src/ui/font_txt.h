@@ -182,9 +182,9 @@ while(*(init_buf + d) != STOP_INIT ){
 
 /////////////////////////////////// print script ///////////////////////////////////////
 
-// Принимает массив (arr8bit) для вывода текста  и т.п. опционально -
-// расширить возможности функции можно до бессконечности - самое главное
-// не увлекатся )),  окончание массива end [00].
+// Takes an array (arr8bit) for text output etc., optionally -
+// the function can be extended without limit - the main thing is
+// not to get carried away )),  the array ends with [00].
 
 void tft_printf(struct TFT_screen_panel *panel, uint8_t *massiv){
 	
@@ -232,7 +232,7 @@ void tft_printf(struct TFT_screen_panel *panel, uint8_t *massiv){
 					
 					case SET_fontNumber:
 					panel->window->font = number20pt;
-					//printf("Массив %d \n", i);
+					//printf("Array %d \n", i);
 					break;
 					
 					case 0x0D :
@@ -248,7 +248,7 @@ void tft_printf(struct TFT_screen_panel *panel, uint8_t *massiv){
 };
 
 ///////////////////////////////////////////////////////////////////////////////////////
-//  Построить начальный рабочий экран  											    ///
+//  Build the initial working screen  											    ///
 ///////////////////////////////////////////////////////////////////////////////////////
 
 void build_info_block_to_display(struct TFT_screen_panel *panel){
@@ -261,7 +261,7 @@ void build_info_block_to_display(struct TFT_screen_panel *panel){
 
 };
 /////////////////////////////////////////////////////////////////////////////////////////
-// Просто обновить строку 															   //
+// Just refresh the line 															   //
 /////////////////////////////////////////////////////////////////////////////////////////
 
 void tft_print_change_block(struct TFT_screen_panel *panel, int n_block,int n_fast_block){
@@ -277,7 +277,7 @@ void tft_print_change_block(struct TFT_screen_panel *panel, int n_block,int n_fa
 
 
 /////////////////////////////////////////////////////////////////////////////////////////
-// 	Обновить все параметры на экране												   // 
+// 	Refresh all parameters on the screen												   // 
 /////////////////////////////////////////////////////////////////////////////////////////
 
 void update_change_full_block_to_display(struct TFT_screen_panel *panel){
@@ -296,7 +296,7 @@ void update_change_full_block_to_display(struct TFT_screen_panel *panel){
 };
 
 ///////////////////////////////////////////////////////////////////////////////////////////
-// В зависимости от значения пина фон текста подсвечивается или наоборот.				//	
+// Depending on the pin value the text background is highlighted or the other way round.				//	
 //////////////////////////////////////////////////////////////////////////////////////////
 
 void tft_fast_change_led (struct TFT_screen_panel *panel, int n_block,int n_fast_block){
@@ -309,9 +309,9 @@ void tft_fast_change_led (struct TFT_screen_panel *panel, int n_block,int n_fast
 	panel->info_block[n_block]->pin_previous_values[n_fast_block] = per;
 	uint16_t per1 = panel->window->color_background;
 	
-// Сравнить значение бита с битом отмеченным как включающий и вывести фон под текстом исходя из этого 
+// Compare the bit value with the bit marked as the enabling one and draw the background under the text accordingly 
 	
-	if(per == 1) { ///////////////исправить!!!!
+	if(per == 1) { ///////////////fix this!!!!
 		    panel->window->color_background = panel->info_block[n_block]->indikator_on_color[n_fast_block];
 	}else{  panel->window->color_background = panel->info_block[n_block]->indikator_off_color[n_fast_block];}
 	
@@ -324,8 +324,8 @@ void tft_fast_change_led (struct TFT_screen_panel *panel, int n_block,int n_fast
 
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
-// Обновить число на экране от сенсоров, датчиков  
-// используется в структуре info_block -> Change_InfoBlock ()							        
+// Update the number on the screen from sensors, detectors  
+// used in the info_block structure -> Change_InfoBlock ()								        
 
 	
 void tft_fast_change_number (struct TFT_screen_panel *panel, int n_block,int n_fast_block){
@@ -334,9 +334,9 @@ uint8_t per,per1;
 
 	panel->info_block[n_block]->lock_change = n_block+1;
  
-	tft_printf(panel, panel->info_block[n_block]->change_block[n_fast_block]); // номер блока и элемент в блоке.
+	tft_printf(panel, panel->info_block[n_block]->change_block[n_fast_block]); // block number and the element in the block.
 
-// Перебираем строку, если цифра на экране и полученные цифра от датчика совпадает, символ не выводим	
+// Walk through the string; if the digit on the screen equals the digit received from the sensor, the character is not drawn	
 		
 	for(int r=0; r< panel->info_block[n_block]->N_change_char_text[n_fast_block]; r++){
 		
@@ -344,7 +344,7 @@ uint8_t per,per1;
 		per1 = panel->info_block[n_block]->change_text[n_fast_block][r];
 		panel->info_block[n_block]->change_text[n_fast_block][r] = per;
 			
-			if(per == per1) per = 0x1f; // символ на экран не выводим, но позицию сдвигаем				
+			if(per == per1) per = 0x1f; // the character is not drawn on the screen, but the position is advanced				
 			print_char_tft (panel,per);
 	};
 	
@@ -353,28 +353,28 @@ uint8_t per,per1;
 
 
 ///////////////////////////////////////////////////////////////////////////////////////
-//  Обновить параметры на экранe, которые мониторятся в реальном времени)))			//
+//  Refresh the parameters on the screen that are monitored in real time)))			//
 //////////////////////////////////////////////////////////////////////////////////////
 
 int fast_change_block_to_display (struct TFT_screen_panel *panel){
 		
 	int status_visible = 0;	
 		
-// Перебираем блоки на панели
+// Walk through the blocks on the panel
 
 	  for (int i=0;i < panel->N_info_block; i++){			
 
-// Перебираем элементы в выбранном блоке, исходя из того что они должны обновлятся постоянно
-// данные элементы должны быть в начале списка
+// Walk through the elements of the selected block, assuming they must be updated continuously
+// these elements must be at the start of the list
 
-	   if(panel->info_block[i]->N_fast_change_block == 0) continue; // нету таких, переходим к другому блоку
+	   if(panel->info_block[i]->N_fast_change_block == 0) continue; // there are none, go on to another block
 	   
-		for(int s=0; s < panel->info_block[i]->N_fast_change_block; s++){	// N_fast - указывает сколько их в блоке
+		for(int s=0; s < panel->info_block[i]->N_fast_change_block; s++){	// N_fast - tells how many of them are in the block
 
-// Вызываем подпрограмму для обработки элемента в блоке, каждому элементу своя подпрограмма
-// ну или просто дублируем, если не сделать  Segmentation fault - гарантирован
+// Call the handler for the element in the block, each element has its own handler
+// or just duplicate it, otherwise a Segmentation fault is guaranteed
 // panel->info_block[i] -> Change_InfoBlock[s](panel,i,s); 
-// 0 - пропускаем ; 1 - вывести; 2...254 - задержка перед выводом ;255 - постоянно выводим		
+// 0 - skip ; 1 - draw; 2...254 - delay before drawing ;255 - draw continuously		
 		
 			if(*panel->info_block[i]->visible_block[s] > 0) { 
 			
@@ -397,13 +397,13 @@ return status_visible;
 	
 
 /////////////////////////////////////////////////////////////////////////////////////////////////	
-// Данный блок содержит программы для обслуживания меню, на основе связанных списков   		  // 
-// Menu_Line - информация об одной строке 													 //
-// TFT_menu  - хранит всю информация об меню,списки,подпрограммы обслуживания и т.д         //																			
+// This block contains the routines that serve the menu, based on linked lists   		  // 
+// Menu_Line - information about one line 													 //
+// TFT_menu  - holds all the information about the menu, lists, service routines etc.         //																			
 /////////////////////////////////////////////////////////////////////////////////////////////
 
 
-#define MAX_line_menu 4 // максимальное количество отображаемых меню на экране.
+#define MAX_line_menu 4 // maximum number of menus shown on the screen.
 
 struct TFT_menu;
 
@@ -429,7 +429,7 @@ struct TFT_menu{
 	
 	uint8_t max_menu_line ; 
 	uint8_t n_selected_menu_line;
-	uint8_t *visible_selection_on[MAX_line_menu]; // переделать
+	uint8_t *visible_selection_on[MAX_line_menu]; // to be reworked
 	uint8_t *visible_selection_off[MAX_line_menu];
 	
 	
@@ -443,7 +443,7 @@ struct TFT_menu{
 
 
 
-///////////////Перестройка текста N_строк меню для отображения////////////////
+///////////////Rebuild the text of the N menu lines for display////////////////
 
 void tft_menu_changes(struct TFT_menu *menu){
 	
@@ -457,7 +457,7 @@ void tft_menu_changes(struct TFT_menu *menu){
 	};
 	
 };
-////////////////  Отобразить все блоки меню ///////////
+////////////////  Show all menu blocks ///////////
 
 void tft_menu_visible(struct TFT_menu *menu){
  for (int i =0;i< menu->info_block.N_change_block;i++){
@@ -465,10 +465,10 @@ void tft_menu_visible(struct TFT_menu *menu){
 	};			
 };
 
-// Очистка массива change_text, для того чтоб построить выделение или убрать его.
-// при очередном проходе tft_fast_change_number
-// можно было бы чтоб очищалось пока не встретит 0 - было бы универсально
-// но есть вероятность что все потрет, его не встретив))
+// Clear the change_text array, to build the highlight or remove it.
+// on the next pass of tft_fast_change_number
+// it could be cleared until 0 is found - that would be universal
+// but there is a chance it would wipe everything if it never finds it))
 
 void tft_clean_change_text (struct TFT_menu *menu){
 
@@ -479,7 +479,7 @@ uint8_t n = menu->n_selected_menu_line;
 		};	 
 };
 
-//........ Cнять выделение со строки.........//
+//........ Remove the highlight from the line.........//
 
 void tft_menu_deselect_line(struct TFT_menu *menu){
 	
@@ -488,7 +488,7 @@ uint8_t n = menu->n_selected_menu_line;
 	*menu->info_block.visible_block[n] = 1;
 };
 
-//...........Установить выделение строки....//
+//...........Set the line highlight....//
 
 void tft_menu_selection_line(struct TFT_menu *menu,uint8_t n,uint8_t t){
 	
@@ -497,7 +497,7 @@ void tft_menu_selection_line(struct TFT_menu *menu,uint8_t n,uint8_t t){
 	*menu->info_block.visible_block[n] = t;
 };
 
-//////////////// Опускатся вниз по меню /////////////////////////////
+//////////////// Go down the menu /////////////////////////////
 
 void tft_menu_down(struct TFT_menu *menu){
 
@@ -509,11 +509,11 @@ void tft_menu_down(struct TFT_menu *menu){
 	if(*menu->info_block.visible_block[n]) return;
 	
 	if((n+1) < menu->info_block.N_change_block){	 
-	//убрать выделение текста
+	//remove the text highlight
 	tft_menu_deselect_line (menu);
-	//перейти на новую строку 
+	//go to the new line 
 	menu->selected_line = menu->selected_line->next;	
-	// и выделить текст
+	// and highlight the text
 	tft_menu_selection_line (menu,++n,1);	
 }else{
 	tft_menu_deselect_line (menu);	
@@ -523,7 +523,7 @@ void tft_menu_down(struct TFT_menu *menu){
 	};	
 };
 
-/////////////// Поднятся вверх по меню//////////////////////////////
+/////////////// Go up the menu//////////////////////////////
 
 void tft_menu_up(struct TFT_menu *menu){
 
@@ -552,7 +552,7 @@ void tft_menu_up(struct TFT_menu *menu){
 };
 
 
-/////////////////// Вход в подменю //////////////////////////////// 
+/////////////////// Enter a submenu //////////////////////////////// 
 
 void tft_menu_submenu(struct TFT_menu *menu){
 	
@@ -569,7 +569,7 @@ void tft_menu_submenu(struct TFT_menu *menu){
 	
 };
 	
-////////////////// Выход из подменю ///////////////////////////////
+////////////////// Leave a submenu ///////////////////////////////
 	
 void tft_menu_exit(struct TFT_menu *menu){
 	
@@ -587,11 +587,11 @@ void tft_menu_exit(struct TFT_menu *menu){
 	
 };
 	
-////// времмено ничего не активируется null функция//////////////// 
+////// for now nothing is activated, null function//////////////// 
 
 void tft_menu_no_activation(struct TFT_menu *menu){};
 	
-////////////////// Активировать функцию линии//////////////////////
+////////////////// Activate the line function//////////////////////
 
 void tft_menu_enter(struct TFT_menu *menu){
 	
@@ -600,7 +600,7 @@ void tft_menu_enter(struct TFT_menu *menu){
 };
 
 
-////////////////// Перевод целого числа(32 bit) в символьное представление to char////////////
+////////////////// Convert an integer (32 bit) to its character representation to char////////////
 
 uint32_t tft_data_to_char_table[11] ={
 	0,
@@ -616,10 +616,10 @@ uint32_t tft_data_to_char_table[11] ={
 	1000000000,
 };
 
-void tft_data_to_char(struct TFT_info_block *info_block, // структура для отоброжения инфо на tft
-								uint8_t n_block, 		 // номер элемента в info_block
-								uint32_t length,    	 // длина числа 
-								uint32_t data_to_char){	 // число
+void tft_data_to_char(struct TFT_info_block *info_block, // structure for showing info on the tft
+								uint8_t n_block, 		 // element number in info_block
+								uint32_t length,    	 // length of the number 
+								uint32_t data_to_char){	 // number
 
  uint8_t i,numeral,symbol = 0x20; 
  uint8_t max_char_text = info_block->N_change_char_text[n_block];
@@ -649,7 +649,7 @@ void tft_data_to_char(struct TFT_info_block *info_block, // структура �
 };
 
 /******************************************************************************************
- * 	Кольцевой буфер команд и данных 													  *								 * 
+ * 	Ring buffer of commands and data 													  *								 * 
  ******************************************************************************************/
  
 int tft_set_command(struct TFT_screen_panel *panel, uint8_t command, void *data){
@@ -688,7 +688,7 @@ return res;
 };
 
 /***********************************************************************
- * TFT панель - обновления экрана происходит в отдельном потоке		   *
+ * TFT panel - the screen is updated in a separate thread		   *
  ***********************************************************************/
 
 #define TFT_CYCLE 1
@@ -738,13 +738,13 @@ void pthread_tft_panel(void *n_panel){
 	switch (command){
 		
 		
-			case TFT_CYCLE: //крутится в цикле перестраивая экран
+			case TFT_CYCLE: //runs in a loop rebuilding the screen
             
             
 			if(!(fast_change_block_to_display(panel))) 
 				//sched_yield();
-				// Заснуть на время если не запланированно никаких изменений на следущий проход
-				// чтоб не нагружать проц постоянным бегом по кольцу ))
+				// Sleep for a while if no changes are planned for the next pass
+				// so as not to load the CPU with constant running around the ring ))
 
 				nanosleep (&panel->time.it_value,NULL);  
 	
@@ -760,7 +760,7 @@ void pthread_tft_panel(void *n_panel){
 			menu->tft_menu_down(menu);						
 			break;
 					  
-			case TFT_MENU_ENTER: //крутится в цикле перестраивая экран			
+			case TFT_MENU_ENTER: //runs in a loop rebuilding the screen			
 			menu = (struct TFT_menu *) panel->data;
 			menu->tft_menu_enter(menu);			
 			
@@ -798,8 +798,8 @@ void pthread_tft_panel(void *n_panel){
 			tft_write_byte_to_mcp(chip,0x05,0);
 			tft_write_byte_to_mcp(chip,0x0A,0);
 			
-			// чип mcp - выставить дефолтные значения
-			// при иницилизации выставить значения в этих регистрах. 
+			// mcp chip - set the default values
+			// on initialization set the values in these registers. 
 			chip->registr[IODIRA] = 0xFF;
 			chip->registr[IODIRB] = 0xFF;
 			chip->registr[OLATA]  = 0;
@@ -817,9 +817,9 @@ void pthread_tft_panel(void *n_panel){
 			pause.tv_sec = 0;
 			pause.tv_nsec = 150000000;
 						
-			nanosleep(&pause,NULL); //150ms если не сделать будут артефакты.
+			nanosleep(&pause,NULL); //150ms, without it there will be artifacts.
 			
-			// Включить чтоб байты писались по кругу (для экрана)
+			// Enable so that bytes are written in a circle (for the screen)
 			tft_write_byte_to_mcp(chip,IOCON, 0b00100000);  
 			init_TFT_panel(panel);
 			
@@ -833,7 +833,7 @@ pthread_exit(NULL);
 };
 
 /*----------------------------------------------------------------------*
- * Иницилизация и запуск экрана. 										*
+ * Screen initialization and start. 										*
  * ---------------------------------------------------------------------*/
 
 void pthread_start_tft_panel(struct TFT_screen_panel *panel){

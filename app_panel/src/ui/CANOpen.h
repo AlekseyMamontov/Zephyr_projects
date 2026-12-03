@@ -185,18 +185,18 @@ const uint32_t subindex_FF[]={
 
 /*Initiate SDO Protocol
 
------- expedited transfer (быстрая загрузка/выгрузка)---
+------ expedited transfer (fast download/upload)---
 
 Download  to client --> server
 request
 --------
 [byte 0] (command;
 bit 7..5
-0x01 - Initiate_download_request  (запрос на загрузку на сервер)
+0x01 - Initiate_download_request  (request to download to the server)
 bit4   0
 bit3.2 n- no_used_byte ( 4 - n);
-bit1   e - 0 normal transfer / 1 - expedited (быстрая)
-bit0   s - 0 - off n_byte / 1 - on n_byte   (n не указан или указан)
+bit1   e - 0 normal transfer / 1 - expedited (expedited)
+bit0   s - 0 - off n_byte / 1 - on n_byte   (n not specified or specified)
 multiplexor
 [byte 1-2] index
 [byte 3]   sub-index
@@ -204,7 +204,7 @@ multiplexor
 
 response
 ---------
-bit 7..5  0x03 - Initiate_download_response (ответ от сервера клиенту, что все ок)
+bit 7..5  0x03 - Initiate_download_response (response from the server to the client: all ok)
 bit 4..0  0
 multiplexor
 [byte 1-2] index
@@ -212,14 +212,14 @@ multiplexor
 
 Error
 ---------
-0x04 - Error (ошибка)
+0x04 - Error (error)
 
 Upload to client <-- server
 
 request
 --------
 
-bit 7..5  0x02 - initiate upload request (запрос инициации выгрузки c сервера)
+bit 7..5  0x02 - initiate upload request (initiate upload request from the server)
 bit 4..0  0
 multiplexor
 [byte 1-2] index
@@ -228,11 +228,11 @@ multiplexor
 response
 --------
 [byte 0] (command;
-bit 7..5 0x02 - Initiate_upload_request  (запрос на загрузку на сервер)
+bit 7..5 0x02 - Initiate_upload_request  (request to download to the server)
 bit4   0
 bit3.2 n- no_used_byte ( 4 - n);
-bit1   e - 0 normal transfer / 1 - expedited (быстрая)
-bit0   s - 0 - off n_byte 	 / 1 - on n_byte   (n не указан или указан)
+bit1   e - 0 normal transfer / 1 - expedited (expedited)
+bit0   s - 0 - off n_byte 	 / 1 - on n_byte   (n not specified or specified)
 multiplexor
 [byte 1-2] index
 [byte 3]   sub-index
@@ -257,13 +257,14 @@ multiplexor
 
 /*----------------------------- CAN buffer -------------------------*/
 
-#define MAX_BUFFER_CAN 2   /* в Zephyr кольцо заменено k_msgq */
+#define MAX_BUFFER_CAN 2   /* in Zephyr the ring is replaced by k_msgq */
 
 struct CAN_frame{
 
 	uint32_t id;
 	uint32_t dlc;
 	uint32_t msg[2];
+	uint32_t ext;       // 1 - extended ID (IDE), 0 - standard; set by the frame receiver
 
 };
 
@@ -292,6 +293,7 @@ uint8_t read_can_buffer(struct CAN_buffer* buf,struct CAN_frame *frame){
 	frame->msg[0] = buf->rdata->msg[0];
 	frame->msg[1] = buf->rdata->msg[1];
 	frame->dlc = buf->rdata->dlc;
+	frame->ext = buf->rdata->ext;
 	buf->rdata ++;
 	if(buf->rdata >= buf->end_frame) buf->rdata = buf->begin_frame;
 	return 0;
