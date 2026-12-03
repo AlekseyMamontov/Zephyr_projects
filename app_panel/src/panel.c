@@ -2,7 +2,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/can.h>
 #include <string.h>
-#undef IDENTITY   /* макрос Zephyr; CANOpen.h переопределяет его своим значением */
+#undef IDENTITY   /* Zephyr macro; CANOpen.h redefines it with its own value */
 #include "main.h"
 
 extern struct k_msgq rx_msgq;
@@ -11,7 +11,8 @@ extern void panel_wdt_feed(void);
 extern uint32_t can_id;
 extern uint8_t NMT_command, NMT_status;
 
-/* Приём кадра из очереди Zephyr. Кадры NMT (id 0) обрабатываются здесь (раньше - в обработчике CEC_CAN). */
+/* Receive a frame from the Zephyr queue. NMT frames (id 0) are handled here (previously in the CEC_CAN handler)
+ * and are also returned so that they reach the frame viewer. */
 static uint8_t zephyr_read_can(struct CAN_frame *fr){
 	struct can_frame f;
 	panel_wdt_feed();
@@ -27,17 +28,16 @@ static uint8_t zephyr_read_can(struct CAN_frame *fr){
 				default: break;
 				}
 			}
-			continue;
 		}
-		fr->id = f.id; fr->dlc = f.dlc; memcpy(fr->msg,f.data,8);
+		fr->id = f.id; fr->dlc = f.dlc; fr->ext = (f.flags & CAN_FRAME_IDE) ? 1 : 0; memcpy(fr->msg,f.data,8);
 		return 0;
 	}
 	return 1;
 }
 
-/* Отправка через драйвер CAN вместо записи в регистры bxCAN (0 - принято в очередь, 1 - занято).
- * Колбэк нужен обязательно: с NULL can_send блокируется до подтверждения кадра, а без CAN-шины
- * подтверждения не будет никогда (главный цикл зависнет, IWDG перезагрузит модуль). */
+/* Send through the CAN driver instead of writing the bxCAN registers (0 - queued, 1 - busy).
+ * The callback is mandatory: with NULL can_send blocks until the frame is acknowledged, and without a CAN bus
+ * there is never an acknowledge (the main loop would hang and the IWDG would reset the module). */
 static void tx_done(const struct device *d, int err, void *arg){ }
 
 uint8_t CAN_transmit (CAN_TxMailBox_TypeDef *tx){
@@ -98,7 +98,7 @@ uint32_t can_id,can_speed,
 uint8_t  NMT_command = 0,NMT_status = NMT_status_Operational,
 		 sendTxPDO1 = 0 ;
 
-//........... Побудова блоку даних ..........
+//........... Building the data block ..........
 
 uint8_t status_obj[8]={0};
 uint32_t
@@ -208,13 +208,13 @@ const struct Ram_to_Flash_block defStanok={
 		.msg_matrix_on = {
 				.TIR  = ((rxPDO1+3)<<21)| 0x01,
 				.TDTR = 2,
-				.TDLR = 0x0101, // ff - mask, 01 - бит реле
+				.TDLR = 0x0101, // ff - mask, 01 - relay bit
 				.TDHR = 0,
 		},
 		.msg_matrix_off = {
 				.TIR  = ((rxPDO1+3)<<21)| 0x01,
 				.TDTR = 2,
-				.TDLR = 0x0100, // ff - mask, 01 - бит реле
+				.TDLR = 0x0100, // ff - mask, 01 - relay bit
 				.TDHR = 0,
 		},
 		// thermostat punch
@@ -223,13 +223,13 @@ const struct Ram_to_Flash_block defStanok={
 		.msg_punch_on= {
 				.TIR  = ((rxPDO1+3)<<21)| 0x01,
 				.TDTR = 2,
-				.TDLR = 0x0202, // ff - mask, 01 - бит реле
+				.TDLR = 0x0202, // ff - mask, 01 - relay bit
 				.TDHR = 0,
 		},
 		.msg_punch_off= {
 				.TIR  = ((rxPDO1+3)<<21)| 0x01,
 				.TDTR = 2,
-				.TDLR = 0x0200, // ff - mask, 01 - бит реле
+				.TDLR = 0x0200, // ff - mask, 01 - relay bit
 				.TDHR = 0,
 		},
 
@@ -238,13 +238,13 @@ const struct Ram_to_Flash_block defStanok={
 		.msg_delay_on = {
 				.TIR  = ((rxPDO1+3)<<21)| 0x01,
 				.TDTR = 2,
-				.TDLR = 0x0404, // ff - mask, 01 - бит реле
+				.TDLR = 0x0404, // ff - mask, 01 - relay bit
 				.TDHR = 0,
 		},
 		.msg_delay_off= {
 				.TIR  = ((rxPDO1+3)<<21)| 0x01,
 				.TDTR = 2,
-				.TDLR = 0x0400, // ff - mask, 01 - бит реле
+				.TDLR = 0x0400, // ff - mask, 01 - relay bit
 				.TDHR = 0,
 		},
 
@@ -275,19 +275,53 @@ const struct Ram_to_Flash_block defStanok={
 
 };
 
-/* Индикатор связи CAN внизу экрана: пока шина недоступна (нет подтверждений кадров -> error passive
- * или bus-off), вместо подсказок кнопок выводится "no can connect" */
-static uint8_t link_shown = 2;   // 0 - сообщение, 1 - подсказки кнопок, 2 - неизвестно
+/* CAN link indicator at the bottom of the screen: while the bus is unavailable (no frame acknowledgements -> error passive
+ * or bus-off), "no can connect" is shown instead of the key hints */
+static uint8_t link_shown = 2;   // 0 - message, 1 - key hints, 2 - unknown
 
 void link_indicator_update(void){
 
-	if(TFT_CAN_module.screens != &Screen1){ link_shown = 2; return; }   // строка есть только на Screen1
+	if(TFT_CAN_module.screens != &Screen1){ link_shown = 2; return; }   // the line exists only on Screen1
 
 	uint8_t link_ok = (CAN->ESR & (CAN_ESR_EPVF | CAN_ESR_BOFF)) ? 0 : 1;
 	if(link_ok == link_shown) return;
 
 	link_shown = link_ok;
 	tft_print_widget(&TFT_CAN_module, link_ok ? MENU_BUILD : NOCAN_BUILD);
+}
+
+/* ---- CAN frame viewer: the process is not serviced ----
+ * While the viewer screen is open the main loop only receives frames and prints them (+ keys and counters).
+ * Thermostats and relays are not processed, so on entry the heaters and the relay are switched off once
+ * (otherwise they would stay on without control). After leaving, the thermostats decide by temperature on their own. */
+static uint8_t view_off_pending;          // what is not sent yet: 1 - die, 2 - punch, 4 - relay
+static uint8_t view_was_on;               // what was on at entry: 1 - die, 2 - punch
+static uint8_t view_on_pending;           // what must be switched back on after leaving (the same bits)
+
+static void view_can_machine_off(void){
+	view_off_pending = 1 | 2 | 4;
+	view_was_on = ((*(matrix_thermostat.stat) & THERMO_ON_OFF) ? 1 : 0) |
+	              ((*(punch_thermostat.stat)  & THERMO_ON_OFF) ? 2 : 0);
+	*(matrix_thermostat.stat) &= ~THERMO_ON_OFF;
+	*(punch_thermostat.stat)  &= ~THERMO_ON_OFF;
+	relay_delay = 0;
+	*(push_pnevmocylindr.stat) &= ~(RELE_ON | RELE_SEND_ON | RELE_SEND_OFF);
+}
+
+// after leaving: switch back on the heaters that were on (inside the on..off hysteresis the thermostat will not switch them on itself)
+static void view_can_resume(void){
+	if(!view_on_pending) return;
+	if((view_on_pending & 1) && !CAN_transmit(matrix_thermostat.msg_on)){ *(matrix_thermostat.stat) |= THERMO_ON_OFF; view_on_pending &= ~1; }
+	if((view_on_pending & 2) && !CAN_transmit(punch_thermostat.msg_on)){  *(punch_thermostat.stat)  |= THERMO_ON_OFF; view_on_pending &= ~2; }
+}
+
+static void view_can_service(void){
+	if(view_off_pending){                 // repeat until all three OFF commands are in the transmit queue
+		if((view_off_pending & 1) && !CAN_transmit(matrix_thermostat.msg_off))      view_off_pending &= ~1;
+		if((view_off_pending & 2) && !CAN_transmit(punch_thermostat.msg_off))       view_off_pending &= ~2;
+		if((view_off_pending & 4) && !CAN_transmit(push_pnevmocylindr.msg_off))     view_off_pending &= ~4;
+	}
+	Screen_view_can_keys(&TFT_CAN_module);
 }
 
 int panel_main(void){
@@ -311,9 +345,9 @@ int panel_main(void){
 	tft_build_widgets(&TFT_CAN_module);
 
 
-	 tx_mailbox.TIR = ((0x700 + can_id)<<21)| 0x01; // addr,std0,data0,TXRQ - отправка сообщения
-	 tx_mailbox.TDTR = 1;// n на_отправку
-	 tx_mailbox.TDLR = 0x00;// d0-d3 (0x00 - Boot-up event по стандарту CiA 301)
+	 tx_mailbox.TIR = ((0x700 + can_id)<<21)| 0x01; // addr,std0,data0,TXRQ - send the message
+	 tx_mailbox.TDTR = 1;// n to send
+	 tx_mailbox.TDLR = 0x00;// d0-d3 (0x00 - Boot-up event according to CiA 301)
 	 tx_mailbox.TDHR = 0;// d4-d7
 
 	CAN_transmit(&tx_mailbox);
@@ -328,8 +362,14 @@ int panel_main(void){
 
   while (1){
 
-	  // обробка повідомлень
+	  // message processing
 	  if(!zephyr_read_can(&can_msg)){
+
+		  if(TFT_CAN_module.screens == &Screen_view_can){   // viewer: receive a frame, print it, nothing else
+			  view_can_show(&can_msg);
+			  view_can_service();
+			  continue;
+		  }
 
 		  can_msg_data = can_msg.msg[1];
 		  can_msg_data <<=32;
@@ -428,12 +468,18 @@ int panel_main(void){
      	  };
 	  };
 
+	  if(TFT_CAN_module.screens == &Screen_view_can){   // no frames: counters and keys
+		  view_can_idle();
+		  view_can_service();
+		  continue;
+	  }
+
 	  if(sendTxPDO1){
 
 	  	 	sendTxPDO1 = 0;
 	  	 	//keys_status = 0;
-	  	 	tx_mailbox.TIR = (idTxPDO1 <<21)| 0x01; // addr,std0,data0,TXRQ - отправка сообщения
-	  	 	tx_mailbox.TDTR = 1;// n на_отправку
+	  	 	tx_mailbox.TIR = (idTxPDO1 <<21)| 0x01; // addr,std0,data0,TXRQ - send the message
+	  	 	tx_mailbox.TDTR = 1;// n to send
 	  	 	tx_mailbox.TDLR = 0;// d0-d3
 	  	 	tx_mailbox.TDHR = 0;// d4-d7
 
@@ -441,6 +487,7 @@ int panel_main(void){
 
 	  	  };
 
+	  view_can_resume();
 	  Rele_delay_processing(&push_pnevmocylindr);
 	  TFT_CAN_module.screens->func_keys(&TFT_CAN_module);
 	  Thermostat_processing(&matrix_thermostat);
@@ -464,15 +511,15 @@ void Thermostat_processing(struct Block_Thermostat* temp){
 			 off = *(temp->off_temp),
 			 current = *(temp->current_temp);
 
-	if(current > TEMP_MAX){                             // <-- нет данных / обрыв термопары
-		if(!(*(temp->stat) & THERMO_FAULT)){            // <-- первый проход в состоянии отказа
-			if(CAN_transmit(temp->msg_off)) return;     // <-- OFF безусловно, один раз
-			*(temp->stat) |= THERMO_FAULT;              // <-- OFF отправлен
-			*(temp->stat) &= ~THERMO_ON_OFF;            // <-- реле считаем выключенным
+	if(current > TEMP_MAX){                             // <-- no data / thermocouple break
+		if(!(*(temp->stat) & THERMO_FAULT)){            // <-- first pass in the fault state
+			if(CAN_transmit(temp->msg_off)) return;     // <-- OFF unconditionally, once
+			*(temp->stat) |= THERMO_FAULT;              // <-- OFF sent
+			*(temp->stat) &= ~THERMO_ON_OFF;            // <-- the relay is considered off
 		}
-		return;                                         // <-- ON при отказе не отправляем
+		return;                                         // <-- do not send ON during a fault
 	}
-	*(temp->stat) &= ~THERMO_FAULT;                     // <-- данные в норме: флаг снят
+	*(temp->stat) &= ~THERMO_FAULT;                     // <-- data is normal: flag cleared
 
 
 	if(*(temp->stat) & THERMO_HOT_COOL){
@@ -532,7 +579,7 @@ void Rele_delay_processing(struct Rele_Delay* rele){
 	};
 
 	if(*(rele->stat) & RELE_SEND_ON){
-		if(*(rele->time_100ms) == 0){            // время 0 - реле не включаем
+		if(*(rele->time_100ms) == 0){            // time 0 - the relay is not switched on
 			*(rele->stat) &= ~RELE_SEND_ON;
 			return;
 		}
@@ -602,6 +649,9 @@ void panel_keys_tick(void){
 
 };
 
+/* Receive all bus frames while the terminal is active; the implementation is in the glue code (CAN filters). */
+__attribute__((weak)) void panel_view_can(uint8_t on){ (void)on; }
+
 void Screen1_keys(struct TFT_panel* tft){
 
 	uint8_t key = read_keys_buffer(tft->keys_buffer);
@@ -614,9 +664,38 @@ void Screen1_keys(struct TFT_panel* tft){
 		tft_fast_clear (TFT_CAN_module.window);
 		tft_build_widgets(&TFT_CAN_module);
 
+	}else if(key&KEY_DOWN){                         // enter the terminal of received CAN frames
+
+		tft->screens = &Screen_view_can;
+		TFT_CAN_module.window = &View_can_full_win;
+		tft_fast_clear (TFT_CAN_module.window);
+		tft_build_widgets(&TFT_CAN_module);         // title, hint, fSCROLL_ON
+		view_can_machine_off();                      // switch off the heaters and the relay (once), the process is not serviced
+		panel_view_can(1);                           // receive all bus frames
+		view_can_enter();                            // reset the N and L counters
+
 	};
 
 
+};
+
+void Screen_view_can_keys(struct TFT_panel* tft){
+
+	uint8_t key = read_keys_buffer(tft->keys_buffer);
+	if(!key)return;//0 - null/ key;
+
+	if(key&KEY_OK){
+
+		view_off_pending = 0;                            // if the OFF commands have not been sent yet - they are not needed
+		view_on_pending  = view_was_on;                  // switch back on the heaters that were on before entering (see view_can_resume)
+		tft_print_widget(tft, VIEW_CAN_SCROLL_OFF_WIDGET);   // switch scrolling off (widget)
+		panel_view_can(0);                                // restore the normal filters
+		tft->screens = tft->screens->next;               // Screen1
+		TFT_CAN_module.window = &Screen1_win;
+		tft_fast_clear (TFT_CAN_module.window);
+		tft_build_widgets(&TFT_CAN_module);
+
+	};
 };
 
 // Test code programm MENU
@@ -900,8 +979,8 @@ void default_load_ram(uint8_t* ram, uint8_t* flash,uint32_t size){
 
 	  	 	sendTxPDO1 = 0;
 	  	 	keys_status = 0;
-	  	 	tx_mailbox.TIR = (idTxPDO1 <<21)| 0x01; // addr,std0,data0,TXRQ - отправка сообщения
-	  	 	tx_mailbox.TDTR = 1;// n на_отправку
+	  	 	tx_mailbox.TIR = (idTxPDO1 <<21)| 0x01; // addr,std0,data0,TXRQ - send the message
+	  	 	tx_mailbox.TDTR = 1;// n to send
 	  	 	tx_mailbox.TDLR = keys_status;// d0-d3
 	  	 	tx_mailbox.TDHR = 0;// d4-d7
 
@@ -1033,10 +1112,12 @@ void default_load_ram(uint8_t* ram, uint8_t* flash,uint32_t size){
 
 #endif /* USE_FULL_ASSERT */
 
-/* ---------------- Zephyr: ранняя инициализация панели ----------------
- * Вызывается из src/main.c до запуска CAN: порты GPIO для TFT, адрес узла и скорость из 74HC165,
- * настройки по умолчанию. Возвращает скорость CAN в бит/с. */
+/* ---------------- Zephyr: early panel initialisation ----------------
+ * Called from src/main.c before CAN starts: GPIO ports for the TFT, node address and speed from the 74HC165,
+ * default settings. Returns the CAN bit rate in bit/s. */
 uint32_t panel_early_init(void){
+
+	FLASH->ACR |= FLASH_ACR_PRFTBE;    // enable the flash prefetch buffer explicitly (Zephyr enables it by default anyway), as in the CMSIS version
 
 	RCC->AHBENR |= RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN;
 
@@ -1061,7 +1142,7 @@ uint32_t panel_early_init(void){
 	return can_speed ? 1000000 : 500000;
 }
 
-/* Идентификаторы для фильтров приёма (NMT и объекты из настроек), без повторов */
+/* IDs for the receive filters (NMT and objects from the settings), without duplicates */
 uint32_t panel_rx_ids(uint32_t *ids, uint32_t max){
 	const uint32_t cand[] = { 0, Stanok.id_matrix, Stanok.id_punch, Stanok.id_counter,
 				  Stanok.id_cylindr, Stanok.id_button };
