@@ -1,0 +1,11 @@
+# can_tft_panel application options
+mainmenu "can_tft_panel"
+
+config TFT_RAMFUNC
+	bool "Run TFT pixel output functions from RAM"
+	depends on ARCH_HAS_RAMFUNC_SUPPORT
+	help
+	  tft_write_char, tft_write_char_fast and tft_fast_fill_window are placed in the .ramfunc section:
+	  no flash wait states, about 5-15% faster, about 0.5 KB of RAM.
+
+source "Kconfig.zephyr"
