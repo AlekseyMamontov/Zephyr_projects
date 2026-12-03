@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Переносит main.c проекта CAN_TFT (регистры STM32F072) в src/panel.c для Zephyr.
+"""Ports the CAN_TFT project main.c (STM32F072 register code) to src/panel.c for Zephyr.
 
-Использование: python3 tools/port_main.py <путь к main.c проекта> src/panel.c
+Usage: python3 tools/port_main.py <path to the project main.c> src/panel.c
 
-Что делает: убирает тактирование/инициализацию CAN на регистрах, обработчики CEC_CAN/SysTick и
-запись в mailbox bxCAN; обработчики TIM7/TIM14 превращает в panel_relay_tick()/panel_keys_tick()
-(их вызывают k_timer из src/main.c); приём кадров идёт из k_msgq, отправка - через can_send().
+What it does: removes register-level clock/CAN initialisation, the CEC_CAN/SysTick handlers and
+the bxCAN mailbox write; turns the TIM7/TIM14 handlers into panel_relay_tick()/panel_keys_tick()
+(called by k_timer from src/main.c); frames are received from a k_msgq and sent with can_send().
 """
 import re, sys
 src, out = sys.argv[1], sys.argv[2]
@@ -33,16 +33,16 @@ for h in [r'^void SysTick_Handler\(void\)', r'^void CEC_CAN_IRQHandler\(void\)',
           r'^void Error_Handler\(void\)', r'^void assert_failed\(uint8_t \*file, uint32_t line\)']:
     s = cut_func(s, h)
 
-# таймерные обработчики -> функции, которые вызывают k_timer
+# timer handlers -> functions called by k_timer
 s = s.replace('void TIM7_IRQHandler(void){', 'void panel_relay_tick(void){')
 s = s.replace('void TIM14_IRQHandler(){', 'void panel_keys_tick(void){')
 s = re.sub(r'\n[ \t]*TIM7->SR &= ~TIM_SR_UIF;', '', s)
 s = re.sub(r'\n[ \t]*TIM14->SR &= ~TIM_SR_UIF;', '', s)
-# аппаратная настройка таймеров в Rele_delay_init / Keyboard_init
+# hardware timer setup in Rele_delay_init / Keyboard_init
 s = re.sub(r'\t// TIM7.*?NVIC_EnableIRQ\(TIM7_IRQn\);\n', '', s, flags=re.S)
 s = re.sub(r'\n\s*/\*+\s*TIM14 \*+/.*?NVIC_EnableIRQ\(TIM14_IRQn\);\n', '\n', s, flags=re.S)
 
-# main -> panel_main, приём из очереди Zephyr
+# main -> panel_main, receive from the Zephyr queue
 assert 'int main(void){' in s
 s = s.replace('int main(void){', 'int panel_main(void){', 1)
 old = '\tinit_controller_STM32F072();// Init RCC 48Mhz, GPIOx, bxCAN\n'
@@ -55,7 +55,7 @@ s = s.replace(old, 'if(!zephyr_read_can(&can_msg)){', 1)
 shim = '''#include <zephyr/kernel.h>
 #include <zephyr/drivers/can.h>
 #include <string.h>
-#undef IDENTITY   /* макрос Zephyr; CANOpen.h переопределяет его своим значением */
+#undef IDENTITY   /* Zephyr macro; CANOpen.h redefines it with its own value */
 #include "main.h"
 
 extern struct k_msgq rx_msgq;
@@ -64,7 +64,8 @@ extern void panel_wdt_feed(void);
 extern uint32_t can_id;
 extern uint8_t NMT_command, NMT_status;
 
-/* Приём кадра из очереди Zephyr. Кадры NMT (id 0) обрабатываются здесь (раньше - в обработчике CEC_CAN). */
+/* Receive a frame from the Zephyr queue. NMT frames (id 0) are handled here (previously in the CEC_CAN handler)
+ * and are also returned so that they reach the frame viewer. */
 static uint8_t zephyr_read_can(struct CAN_frame *fr){
 	struct can_frame f;
 	panel_wdt_feed();
@@ -80,17 +81,16 @@ static uint8_t zephyr_read_can(struct CAN_frame *fr){
 				default: break;
 				}
 			}
-			continue;
 		}
-		fr->id = f.id; fr->dlc = f.dlc; memcpy(fr->msg,f.data,8);
+		fr->id = f.id; fr->dlc = f.dlc; fr->ext = (f.flags & CAN_FRAME_IDE) ? 1 : 0; memcpy(fr->msg,f.data,8);
 		return 0;
 	}
 	return 1;
 }
 
-/* Отправка через драйвер CAN вместо записи в регистры bxCAN (0 - принято в очередь, 1 - занято).
- * Колбэк нужен обязательно: с NULL can_send блокируется до подтверждения кадра, а без CAN-шины
- * подтверждения не будет никогда (главный цикл зависнет, IWDG перезагрузит модуль). */
+/* Send through the CAN driver instead of writing the bxCAN registers (0 - queued, 1 - busy).
+ * The callback is mandatory: with NULL can_send blocks until the frame is acknowledged, and without a CAN bus
+ * there is never an acknowledge (the main loop would hang and the IWDG would reset the module). */
 static void tx_done(const struct device *d, int err, void *arg){ }
 
 uint8_t CAN_transmit (CAN_TxMailBox_TypeDef *tx){
@@ -104,10 +104,12 @@ assert '#include "main.h"' in s
 s = s.replace('#include "main.h"', shim, 1)
 
 tail = '''
-/* ---------------- Zephyr: ранняя инициализация панели ----------------
- * Вызывается из src/main.c до запуска CAN: порты GPIO для TFT, адрес узла и скорость из 74HC165,
- * настройки по умолчанию. Возвращает скорость CAN в бит/с. */
+/* ---------------- Zephyr: early panel initialisation ----------------
+ * Called from src/main.c before CAN starts: GPIO ports for the TFT, node address and speed from the 74HC165,
+ * default settings. Returns the CAN bit rate in bit/s. */
 uint32_t panel_early_init(void){
+
+	FLASH->ACR |= FLASH_ACR_PRFTBE;    // enable the flash prefetch buffer explicitly (Zephyr enables it by default anyway), as in the CMSIS version
 
 	RCC->AHBENR |= RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN;
 
@@ -132,7 +134,7 @@ uint32_t panel_early_init(void){
 	return can_speed ? 1000000 : 500000;
 }
 
-/* Идентификаторы для фильтров приёма (NMT и объекты из настроек), без повторов */
+/* IDs for the receive filters (NMT and objects from the settings), without duplicates */
 uint32_t panel_rx_ids(uint32_t *ids, uint32_t max){
 	const uint32_t cand[] = { 0, Stanok.id_matrix, Stanok.id_punch, Stanok.id_counter,
 				  Stanok.id_cylindr, Stanok.id_button };
