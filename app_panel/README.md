@@ -149,7 +149,3 @@ The tests catch intentional breakage of the code (checked by mutation). They do 
 - Race on the relay `stat` between the `k_timer` (ISR) and the main loop (same as before between TIM7 and `main`)
 - Optional: draw a whole text line in one window to speed the display up further (estimated, not measured)
 
-## Known notes
-
-- `tft_widgets.h` lines 127–128 and 215–216: the initial temperature text is `0x30` ("0"), a space (`0x20`) was agreed instead
-- `tft_panel_8bit.h`, `widget_print_temp`: `'-'` instead of `0x20` (the screen looks empty anyway because of the `number32pt` font)
