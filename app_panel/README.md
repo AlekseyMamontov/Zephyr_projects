@@ -30,7 +30,7 @@ Zephyr drivers and kernel services.
 |---|---|
 | MCU | STM32F072CB (128 KB flash, 16 KB RAM), HSE 8 MHz → PLL → 48 MHz |
 | CAN | bxCAN on PB8 / PB9 |
-| Display | 3.5" TFT, 8-bit parallel (data on `GPIOA->ODR` low byte, control lines on GPIOB), R61581-class controller |
+| Display | 3.5" TFT, 8-bit parallel (data on `GPIOA->ODR` low byte, control lines on GPIOB), ILI9486, R61581-class controller |
 | Keys | 3 buttons on PB0–PB2 (`gpio-keys`) |
 | Address / speed | 74HC165 shift register |
 | Watchdog | IWDG, fed from the main loop |
