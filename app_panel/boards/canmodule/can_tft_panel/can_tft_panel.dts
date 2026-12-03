@@ -2,8 +2,8 @@
  * Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
  * SPDX-License-Identifier: Apache-2.0
  *
- * Плата сделана на основе usbcan_iso (тот же STM32F072CB, HSE 8 МГц -> PLL 48 МГц, CAN на PB8/PB9).
- * USB и светодиоды убраны, добавлены пины панели: TFT 8080 (8 бит), 3 кнопки, 74HC165 с адресом узла.
+ * The board is based on usbcan_iso (the same STM32F072CB, HSE 8 MHz -> PLL 48 MHz, CAN on PB8/PB9).
+ * USB and LEDs are removed, panel pins are added: TFT 8080 (8 bit), 3 keys, 74HC165 with the node address.
  */
 
 /dts-v1/;
@@ -27,7 +27,7 @@
 		watchdog0 = &iwdg;
 	};
 
-	/* 3 кнопки, активный уровень низкий (внешняя подтяжка к питанию, как в исходной прошивке) */
+	/* 3 keys, active level low (external pull-up to the supply, as in the original firmware) */
 	keys {
 		compatible = "gpio-keys";
 		debounce-interval-ms = <40>;
@@ -51,17 +51,17 @@
 		};
 	};
 
-	/* Пины, которыми драйвер TFT управляет напрямую через регистры GPIOA/GPIOB (см. panel_early_init) */
+	/* Pins the TFT driver controls directly through the GPIOA/GPIOB registers (see panel_early_init) */
 	zephyr,user {
 		tft-data-gpios = <&gpioa 0 0>, <&gpioa 1 0>, <&gpioa 2 0>, <&gpioa 3 0>,
 				 <&gpioa 4 0>, <&gpioa 5 0>, <&gpioa 6 0>, <&gpioa 7 0>;
 		tft-rd-gpios  = <&gpiob 3 GPIO_ACTIVE_LOW>;
 		tft-wr-gpios  = <&gpiob 4 GPIO_ACTIVE_LOW>;
-		tft-rs-gpios  = <&gpiob 5 GPIO_ACTIVE_HIGH>;	/* 0 - команда, 1 - данные */
+		tft-rs-gpios  = <&gpiob 5 GPIO_ACTIVE_HIGH>;	/* 0 - command, 1 - data */
 		tft-cs-gpios  = <&gpiob 6 GPIO_ACTIVE_LOW>;
 		tft-rst-gpios = <&gpiob 7 GPIO_ACTIVE_LOW>;
 
-		/* 74HC165: адрес узла (младшие 7 бит) и бит выбора скорости CAN (старший) */
+		/* 74HC165: node address (low 7 bits) and the CAN speed select bit (high) */
 		addr-data-gpios = <&gpioa 8 0>;
 		addr-pl-gpios   = <&gpioa 9 0>;
 		addr-sck-gpios  = <&gpioa 10 0>;
@@ -112,14 +112,14 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 
-		/* код: 124 КБ */
+		/* code: 124 KB */
 		code_partition: partition@0 {
 			label = "code";
 			reg = <0x00000000 0x0001f000>;
 			read-only;
 		};
 
-		/* настройки (NVS): последние 4 КБ */
+		/* settings (NVS): the last 4 KB */
 		storage_partition: partition@1f000 {
 			label = "storage";
 			reg = <0x0001f000 0x00001000>;
