@@ -45,7 +45,40 @@ extern void panel_keys_tick(void);
 extern int panel_main(void);
 
 static int wdt_channel = -1;
-void panel_wdt_feed(void){ if(wdt_channel >= 0) wdt_feed(wdt, wdt_channel); }
+
+/* Threads. The panel code is split in two halves (panel.c):
+ *  - process half (hw_step): CAN frames, thermostats, relay, PDO - thread `hw`, higher priority;
+ *  - interface half (ui_step): keys, menus, drawing, frame viewer - the main thread, lower priority (the only user of the TFT).
+ * panel_lock() is held by the process half during every pass and by the interface half while a key handler runs (it changes
+ * settings and thermostat state), so the two never modify the shared state at the same time. Drawing does not hold the lock. */
+#define HW_STACK_SIZE 1024
+#define HW_PRIORITY   5          /* the main thread has CONFIG_MAIN_THREAD_PRIORITY = 7 (lower) */
+K_MUTEX_DEFINE(panel_mtx);
+K_THREAD_STACK_DEFINE(hw_stack, HW_STACK_SIZE);
+static struct k_thread hw_thread;
+extern void panel_hw_loop(void);
+
+void panel_lock(void){   k_mutex_lock(&panel_mtx, K_FOREVER); }
+void panel_unlock(void){ k_mutex_unlock(&panel_mtx); }
+void panel_idle(void){   k_msleep(5); }
+
+static void hw_entry(void *a, void *b, void *c){ panel_hw_loop(); }
+void panel_start_hw(void){
+	k_thread_create(&hw_thread, hw_stack, K_THREAD_STACK_SIZEOF(hw_stack), hw_entry, NULL, NULL, NULL, HW_PRIORITY, 0, K_NO_WAIT);
+#ifdef CONFIG_THREAD_NAME
+	k_thread_name_set(&hw_thread, "hw");    /* only with CONFIG_THREAD_NAME=y; it pulls in extra options, so it is off here */
+#endif
+}
+
+/* The watchdog is fed only when both halves have run since the last feed: a hang of either thread resets the module */
+static atomic_t alive_bits;
+void panel_alive(uint8_t who){
+	atomic_or(&alive_bits, 1 << who);
+	if((atomic_get(&alive_bits) & 3) == 3){
+		atomic_and(&alive_bits, ~3);
+		if(wdt_channel >= 0) wdt_feed(wdt, wdt_channel);
+	}
+}
 
 static void relay_cb(struct k_timer *t){ panel_relay_tick(); }   /* 500 ms, was TIM7  */
 static void keys_cb(struct k_timer *t){ panel_keys_tick(); }     /* 5 ms,   was TIM14 */
@@ -66,7 +99,7 @@ int main(void){
 	}
 	can_start(can_dev);
 
-	/* the watchdog is fed from the main loop (panel_wdt_feed is called on every pass) */
+	/* the watchdog is fed by panel_alive() when both threads have run */
 	struct wdt_timeout_cfg wc = { .window.max = 2000, .flags = WDT_FLAG_RESET_SOC };
 	wdt_channel = wdt_install_timeout(wdt, &wc);
 	wdt_setup(wdt, WDT_OPT_PAUSE_HALTED_BY_DBG);

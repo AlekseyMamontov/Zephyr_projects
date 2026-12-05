@@ -1,4 +1,7 @@
 
+/* Panel logic: screens, thermostats, relay delay, product counter, CAN frame viewer.
+ * Ported from the bare-metal (CMSIS) firmware of this panel; this file is now the source, edit it directly.
+ * Hardware access that is not register level (clocks, bxCAN, timers, watchdog, NVS) lives in src/main.c. */
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/can.h>
 #include <string.h>
@@ -7,7 +10,6 @@
 
 extern struct k_msgq rx_msgq;
 extern const struct device *const can_dev;
-extern void panel_wdt_feed(void);
 extern uint32_t can_id;
 extern uint8_t NMT_command, NMT_status;
 
@@ -15,7 +17,6 @@ extern uint8_t NMT_command, NMT_status;
  * and are also returned so that they reach the frame viewer. */
 static uint8_t zephyr_read_can(struct CAN_frame *fr){
 	struct can_frame f;
-	panel_wdt_feed();
 	while(k_msgq_get(&rx_msgq,&f,K_MSEC(2)) == 0){
 		if((f.flags & CAN_FRAME_RTR) || f.dlc == 0) continue;
 		if(f.id == 0){
@@ -294,6 +295,17 @@ void link_indicator_update(void){
  * While the viewer screen is open the main loop only receives frames and prints them (+ keys and counters).
  * Thermostats and relays are not processed, so on entry the heaters and the relay are switched off once
  * (otherwise they would stay on without control). After leaving, the thermostats decide by temperature on their own. */
+/* Threads: the process half (hw_step) runs in the `hw` thread, the interface half (ui_step) in the main thread.
+ * The mutex, the thread and the watchdog feeding live in src/main.c. */
+#define PANEL_ALIVE_HW 0
+#define PANEL_ALIVE_UI 1
+void panel_start_hw(void);        // create the `hw` thread (src/main.c)
+void panel_lock(void);            // shared state: settings, thermostat and relay flags
+void panel_unlock(void);
+void panel_alive(uint8_t who);    // mark this half alive (the watchdog needs both)
+void panel_idle(void);            // sleep until the next pass
+void panel_hw_loop(void);         // thread entry, see below
+
 static uint8_t view_off_pending;          // what is not sent yet: 1 - die, 2 - punch, 4 - relay
 static uint8_t view_was_on;               // what was on at entry: 1 - die, 2 - punch
 static uint8_t view_on_pending;           // what must be switched back on after leaving (the same bits)
@@ -321,55 +333,25 @@ static void view_can_service(void){
 		if((view_off_pending & 2) && !CAN_transmit(punch_thermostat.msg_off))       view_off_pending &= ~2;
 		if((view_off_pending & 4) && !CAN_transmit(push_pnevmocylindr.msg_off))     view_off_pending &= ~4;
 	}
+	panel_lock();
 	Screen_view_can_keys(&TFT_CAN_module);
+	panel_unlock();
 }
 
-int panel_main(void){
+/* ---- Process half: CAN frames, thermostats, relay (everything that touches the machine) ----
+ * Runs in the `hw` thread (priority above the interface half) and holds panel_lock() for the whole pass.
+ * Returns 1 when it did nothing (viewer open: the process is not serviced). */
+static uint8_t hw_step(void){
 
-	// CAN_FIFOMailBox_TypeDef rx_mailbox;
 	CAN_TxMailBox_TypeDef 	tx_mailbox;
-	//uint64_t temp;
-
-	default_load_ram((void*)&Stanok,(void*)&defStanok,sizeof(Stanok));
-	init_can_buffer(TFT_CAN_module.msg_can_buffer,RAM_can_frames,MAX_BUFFER_CAN);
-
-
-	thermostat_init(&matrix_thermostat);
-	thermostat_init(&punch_thermostat);
-
-	Rele_delay_init(&push_pnevmocylindr);
-	Keyboard_init(TFT_CAN_module.keys_buffer,buffer_keys,sizeof(buffer_keys));
-
-	init_tft_display (TFT_CAN_module.init_tft);
-	tft_fast_clear (TFT_CAN_module.window);
-	tft_build_widgets(&TFT_CAN_module);
-
-
-	 tx_mailbox.TIR = ((0x700 + can_id)<<21)| 0x01; // addr,std0,data0,TXRQ - send the message
-	 tx_mailbox.TDTR = 1;// n to send
-	 tx_mailbox.TDLR = 0x00;// d0-d3 (0x00 - Boot-up event according to CiA 301)
-	 tx_mailbox.TDHR = 0;// d4-d7
-
-	CAN_transmit(&tx_mailbox);
-
-
-
-
 	struct   CAN_frame can_msg;
 	uint64_t can_msg_data,*can_mask;
 	uint32_t data32b;
 
+	if(TFT_CAN_module.screens == &Screen_view_can) return 1;   // the viewer reads the frames itself
 
-  while (1){
-
-	  // message processing
-	  if(!zephyr_read_can(&can_msg)){
-
-		  if(TFT_CAN_module.screens == &Screen_view_can){   // viewer: receive a frame, print it, nothing else
-			  view_can_show(&can_msg);
-			  view_can_service();
-			  continue;
-		  }
+	// message processing
+	if(!zephyr_read_can(&can_msg)){
 
 		  can_msg_data = can_msg.msg[1];
 		  can_msg_data <<=32;
@@ -468,12 +450,6 @@ int panel_main(void){
      	  };
 	  };
 
-	  if(TFT_CAN_module.screens == &Screen_view_can){   // no frames: counters and keys
-		  view_can_idle();
-		  view_can_service();
-		  continue;
-	  }
-
 	  if(sendTxPDO1){
 
 	  	 	sendTxPDO1 = 0;
@@ -487,13 +463,85 @@ int panel_main(void){
 
 	  	  };
 
-	  view_can_resume();
-	  Rele_delay_processing(&push_pnevmocylindr);
-	  TFT_CAN_module.screens->func_keys(&TFT_CAN_module);
-	  Thermostat_processing(&matrix_thermostat);
-	  Thermostat_processing(&punch_thermostat);
-	  dynamic_build_widgets(&TFT_CAN_module);
-	  link_indicator_update();
+	view_can_resume();
+	Rele_delay_processing(&push_pnevmocylindr);
+	Thermostat_processing(&matrix_thermostat);
+	Thermostat_processing(&punch_thermostat);
+	return 0;
+}
+
+/* ---- Interface half: keys, drawing, viewer ----
+ * Returns 1 when the caller may sleep (normal screens), 0 in the viewer (it waits for frames itself). */
+static uint8_t ui_step(void){
+
+	struct   CAN_frame can_msg;
+
+	if(TFT_CAN_module.screens == &Screen_view_can){   // viewer: receive a frame, print it, nothing else
+		if(!zephyr_read_can(&can_msg)){
+			view_can_show(&can_msg);
+		}else{
+			view_can_idle();                              // no frames: counters and keys
+		}
+		view_can_service();
+		return 0;
+	}
+
+	panel_lock();                                     // the key handler changes settings and thermostat state
+	TFT_CAN_module.screens->func_keys(&TFT_CAN_module);
+	panel_unlock();
+	dynamic_build_widgets(&TFT_CAN_module);
+	link_indicator_update();
+	return 1;
+}
+
+/* thread entry of the process half (Zephyr) */
+void panel_hw_loop(void){
+	for(;;){
+		panel_lock();
+		uint8_t idle = hw_step();
+		panel_unlock();
+		panel_alive(PANEL_ALIVE_HW);
+		if(idle) panel_idle();                        // viewer: the process is parked
+	}
+}
+
+int panel_main(void){
+
+	// CAN_FIFOMailBox_TypeDef rx_mailbox;
+	CAN_TxMailBox_TypeDef 	tx_mailbox;
+	//uint64_t temp;
+
+	default_load_ram((void*)&Stanok,(void*)&defStanok,sizeof(Stanok));
+	init_can_buffer(TFT_CAN_module.msg_can_buffer,RAM_can_frames,MAX_BUFFER_CAN);
+
+
+	thermostat_init(&matrix_thermostat);
+	thermostat_init(&punch_thermostat);
+
+	Rele_delay_init(&push_pnevmocylindr);
+	Keyboard_init(TFT_CAN_module.keys_buffer,buffer_keys,sizeof(buffer_keys));
+
+	init_tft_display (TFT_CAN_module.init_tft);
+	tft_fast_clear (TFT_CAN_module.window);
+	tft_build_widgets(&TFT_CAN_module);
+
+
+	 tx_mailbox.TIR = ((0x700 + can_id)<<21)| 0x01; // addr,std0,data0,TXRQ - send the message
+	 tx_mailbox.TDTR = 1;// n to send
+	 tx_mailbox.TDLR = 0x00;// d0-d3 (0x00 - Boot-up event according to CiA 301)
+	 tx_mailbox.TDHR = 0;// d4-d7
+
+	CAN_transmit(&tx_mailbox);
+
+
+
+
+	panel_start_hw();                      // from here on the process half runs in its own thread
+
+  while (1){
+
+	  if(ui_step()) panel_idle();
+	  panel_alive(PANEL_ALIVE_UI);
 
   }
 
@@ -649,8 +697,8 @@ void panel_keys_tick(void){
 
 };
 
-/* Receive all bus frames while the terminal is active; the implementation is in the glue code (CAN filters). */
-__attribute__((weak)) void panel_view_can(uint8_t on){ (void)on; }
+/* Receive all bus frames while the terminal is active; the implementation is in src/main.c (CAN filters). */
+void panel_view_can(uint8_t on);
 
 void Screen1_keys(struct TFT_panel* tft){
 
