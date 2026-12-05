@@ -134,8 +134,8 @@ struct tft_screen{
 
 	// Widgets
 
-    const struct
-    tft_widget**   widgets;
+    struct tft_widget*
+    const*         widgets;      // const array (flash) of pointers to widgets (RAM: status changes)
     uint8_t    	    n_widgets;
     uint8_t*       build_widgets; // number
     uint8_t    	    n_build_widgets;
@@ -144,8 +144,8 @@ struct tft_screen{
 
     void (*func_keys)(struct TFT_panel*);
 
-    struct tft_screen *next;
-    struct tft_screen *prev;
+    const struct tft_screen *next;
+    const struct tft_screen *prev;
 
 };
 
@@ -197,7 +197,7 @@ struct TFT_panel {
 	// Window
 	struct tft_window* window;
 	// Screen
-	struct tft_screen* screens;
+	const struct tft_screen* screens;
 	// CAN
 	struct CAN_buffer* msg_can_buffer;
 	// Keys
@@ -864,62 +864,41 @@ const uint32_t tft_data_to_char[11] ={
 	1000000000,
 };
 
-void tft_convert_data32_to_char(uint8_t* buf, uint32_t data_to_char, uint8_t len){
-
- uint8_t i,numeral,symbol = 0x20;
- uint8_t correct = 11 - len;
-
- if(correct)
-	 for(i=0; i<correct; i++) *(buf+i) = symbol;
-
- uint32_t del = tft_data_to_char[len];  ///del /=10;
-
-	for(i=0;i<len;i++){
-
-	   if(data_to_char >= del){
-		   numeral = data_to_char/del;
-		   data_to_char %=del;
-		   symbol = 0x30;
-	  }else numeral = 0;
-
-   	  if ((del /= 10) < 1) symbol = 0x30;
-   	  buf[i+correct] = symbol + numeral;
-
-	};
-};
+/* Number -> len characters, right aligned, leading zeros printed as spaces (0 prints as "   0").
+ * No division: Cortex-M0 has no divider, every / and % by a variable is a library call. The powers of ten come
+ * from the table and a digit is found by at most 9 subtractions, so the whole conversion stays a few tens of cycles.
+ * A value that does not fit in len digits prints as all nines (the old code printed a garbage character there). */
 void tft_convert_data_to_char(uint8_t* buf, uint32_t data_to_char, uint8_t len){
 
  uint8_t i,numeral,symbol = 0x20;
 
-	 for(i=0; i<len;i++) *(buf+i) = symbol;
+	if(!len) return;
+	if(len > 10) len = 10;                                        // tft_data_to_char: indexes 0..10
 
- uint32_t del = tft_data_to_char[len];  ///del /=10;
+	if(len < 10 && data_to_char >= tft_data_to_char[len] * 10){   // wider than the field (len = 10 always fits a uint32)
+		for(i = 0; i < len; i++) buf[i] = '9';
+		return;
+	}
 
-	for(i=0;i<len;i++){
+	for(i = 0; i < len; i++){
 
-	   if(data_to_char >= del){
-		   numeral = data_to_char/del;
-		   data_to_char %=del;
-		   symbol = 0x30;
-	  }else numeral = 0;
+		uint32_t del = tft_data_to_char[len - i];                 // 10^(len-1-i)
+		numeral = 0;
+		while(data_to_char >= del){ data_to_char -= del; numeral++; }
 
-   	  if ((del /= 10) < 1) symbol = 0x30;
-   	  buf[i] = symbol + numeral;
+		if(numeral || del == 1) symbol = 0x30;                    // the last digit is always printed
+		buf[i] = symbol + numeral;
 
 	};
 };
 
-void tft_convert_data_to_char2(char* buf,uint32_t data,uint8_t len){
-    if(buf == NULL) return;
-    snprintf(buf,len,"%lu",data);
-};
 // ------------------------- Sprite ------------------------//
 
 
-void tft_sprite_RGB565(struct tft_window *window,struct tft_sprite *sprite){
+void tft_sprite_RGB565(struct tft_window *window,const struct tft_sprite *sprite){
 
 	uint16_t x0,x1,y0,y1;
-	uint32_t data_out0,data_out1,data_size = sprite->height * sprite->width ;
+	uint32_t data_size = sprite->height * sprite->width ;
 	const uint8_t* byte = sprite->pixeldata;
 	uint8_t data1;
 
@@ -1050,11 +1029,10 @@ void tft_sprite_RGB565(struct tft_window *window,struct tft_sprite *sprite){
 void tft_print_widget(struct TFT_panel* panel, uint8_t num){
 
 	uint8_t alpha = 0;
-	uint8_t symvol = 0;
 	uint8_t cursorX = 0;
 	uint8_t cursorY = 0;
-	uint8_t *txt,*text,
-			max_widgets = panel->screens->n_widgets;
+	const uint8_t *txt,*text;
+	uint8_t max_widgets = panel->screens->n_widgets;
 	if(max_widgets == 0 || num >= max_widgets) return;
 
 	struct tft_widget*  widget = *(panel->screens->widgets + num);
@@ -1314,8 +1292,8 @@ void dynamic_build_widgets(struct TFT_panel* panel){
 
 		wid = *(src->widgets + *(num+i));
 		if(wid == NULL || !wid->status) continue;
+		wid->status--;                       // before drawing: a request set meanwhile by the process thread is not lost
 		if(wid->func != NULL && wid->data != NULL) wid->func(wid->data);
-		wid->status--;
 
 	};
 
@@ -1525,7 +1503,6 @@ void window_oval(struct tft_window* win,uint8_t bits){
 												 win->image_x0 - win->image_x1 ;
 	uint16_t nY = win->image_y1 > win->image_y0? win->image_y1 - win->image_y0 :
 												 win->image_y0 - win->image_y1 ;
-	uint32_t size = (nX+1)*(nY+1);
 	tft_set_window(win);
 
 

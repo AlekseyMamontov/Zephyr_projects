@@ -543,8 +543,7 @@ W_ErrorTFT={
 
 //-------------------------- Block_Object ----------------------------//
 
-const static
-struct tft_widget* Screen_1_widgets[]={
+static struct tft_widget* const Screen_1_widgets[]={
 
 		&w_matrix,			// MATRIX_BUILD 0
 		&w_matrix_on,   	// MATRIX_ON 1
@@ -824,8 +823,7 @@ struct tft_widget w_exit={
 	.func = widget_txt_simple,
 };
 
-const static
-struct tft_widget* Screen_gwidgets[]={
+static struct tft_widget* const Screen_gwidgets[]={
 
 		&w_gmenu,
 		&w_strD200,
@@ -1018,8 +1016,7 @@ void view_can_idle(void){
 	}
 }
 
-const static
-struct tft_widget* Screen_view_can_widgets[]={
+static struct tft_widget* const Screen_view_can_widgets[]={
 		&w_view_can_page,         // 0
 		&w_view_can_scroll_on,    // 1  VIEW_CAN_SCROLL_ON_WIDGET
 		&w_view_can_line,         // 2  VIEW_CAN_LINE_WIDGET
