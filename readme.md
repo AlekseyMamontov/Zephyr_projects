@@ -1,5 +1,8 @@
 # Zephyr RTOS Projects
 
+<img width="100" alt="image" src="https://github.com/user-attachments/assets/69768d47-b192-412c-893a-4febf721b5d3" />
+
+
 A collection of standalone projects, drivers, and firmware examples for STM32 microcontrollers built on **Zephyr RTOS**. Each folder in this repository is a self-contained application (including its own `CMakeLists.txt`, `prj.conf`, `src/`, and local `boards/` definitions if required) that can be built independently using `west`.
 
 ## Projects List
