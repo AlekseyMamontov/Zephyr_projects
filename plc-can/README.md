@@ -10,7 +10,7 @@ detector, 8 triac outputs and 2 K-type thermocouples. This is the Zephyr port of
 
 | Part | Pins | Notes |
 |---|---|---|
-| MCU | STM32F072CB, HSE 8 MHz → PLL 48 MHz | the schematic symbol says STM32F042C6T6 (same package) |
+| MCU | STM32F072CB, HSE 8 MHz → PLL 48 MHz |
 | CAN | PB8 RX / PB9 TX, ISO1050 | 500 kbit/s |
 | Inputs 1..6 | PA8, PA9, PA10, PA11, PA12, PA15 | PC817C, dry contact to GND, closed = low level |
 | Mains detector | PB2 | PC814A, low level while 220 V is present |
