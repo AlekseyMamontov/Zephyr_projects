@@ -234,6 +234,5 @@ The tests catch intentional breakage of the code (checked by mutation). They do 
 
 ## Known notes
 
-- `tft_widgets.h` lines 127–128 and 215–216: the initial temperature text is `0x30` ("0"), a space (`0x20`) was agreed instead
 - `console8pt` (CAN frame viewer): digits, Latin and Cyrillic capitals redrawn 5×9 on rows 0..8, all glyphs centred in the 8×11 cell (column 0 is the gap); box-drawing 0xB0..0xBB unchanged
 - `number32pt` now has the glyphs `-`, `C`, `A`, `n` at codes 0x40..0x43 (after the icons 0x3A..0x3F), so `---` and `CAn` are visible
