@@ -1,5 +1,7 @@
 # CAN_TFT panel — Zephyr port (STM32F072)
 
+**English** | [Українська](README_uk.md)
+
 <img src="boards/canmodule/can_tft_panel/doc/img/photo_tft_panel_white.webp" alt="CAN_TFT_panel" width="600">
 
 A CAN-connected operator panel for a machine with two heaters, a pneumatic cylinder and a product counter.
@@ -22,7 +24,7 @@ Zephyr drivers and kernel services.
 - **CAN frame viewer** (press DOWN on the main screen): one line per frame, `ID:02B D:8 7E 2F 5D 1E 50 BB E0 73`,
   standard (3 digits) and extended (8 digits) IDs, hardware vertical scrolling, received (`N`) and lost (`L`) counters
 - **Link indicator**: while the CAN controller is error-passive or bus-off the bottom line shows `no can connect`
-- Node address and CAN bit rate are read from a 74HC165 shift register at start-up
+- Node address and CAN bit rate are part of the settings (`Stanok.node_id`, `Stanok.can_speed`); changing them takes effect at restart
 
 ## Hardware
 
@@ -32,7 +34,6 @@ Zephyr drivers and kernel services.
 | CAN | bxCAN on PB8 / PB9 |
 | Display | 3.5" TFT, 8-bit parallel (data on `GPIOA->ODR` low byte, control lines on GPIOB), R61581-class controller |
 | Keys | 3 buttons on PB0–PB2 (`gpio-keys`) |
-| Address / speed | 74HC165 shift register |
 | Watchdog | IWDG, fed from the main loop |
 | Storage | 4 KB `storage_partition` for NVS (mounted, not used yet) |
 
@@ -56,13 +57,60 @@ The optimisation level is chosen at build time and is not set in `prj.conf`. Alw
 | Fast + pixel code in RAM | `speed.conf;ramfunc.conf` | `CONFIG_TFT_RAMFUNC=y`, about 0.5 KB of RAM, the character and fill routines run from SRAM |
 | Small | `size.conf` | `-Os`, smaller image, slower drawing |
 
-Measured size with `speed.conf`: Flash 68 392 B (53.9% of the 124 KB code partition), RAM 8 672 B (52.9% of 16 KB).
+Measured size with `speed.conf;ramfunc.conf` (two threads, no boot banner): Flash 66 180 B (52.1% of the 124 KB code partition), RAM 10 216 B (62.4% of 16 KB).
+`CONFIG_BOOT_BANNER=n` in `prj.conf` is needed: the banner selects `PRINTK` and overrides `PRINTK=n` (that was the Kconfig warning); turning it off also saves about 4 KB of flash.
+
+### Display controller
+
+The controller is chosen at build time (Kconfig choice "TFT display controller"), R61581 by default:
+
+| Controller | Option | Init sequence (`src/ui/tft_init_display.h`) |
+|---|---|---|
+| R61581 | `CONFIG_TFT_CONTROLLER_R61581=y` (default) | `init_r61581` |
+| R61581, second sequence | `CONFIG_TFT_CONTROLLER_R61581_V2=y` | `r61581_v2` |
+| ILI9486 | `CONFIG_TFT_CONTROLLER_ILI9486=y` | `init_ili9486` |
+| ILI9488 | `CONFIG_TFT_CONTROLLER_ILI9488=y` | `init_ili9488` (register values from the Zephyr `ilitek,ili9488` driver) |
+| ST7796S | `CONFIG_TFT_CONTROLLER_ST7796S=y` | `init_st7796s` (register values from the Zephyr shield `lcd_par_s035`, 8080 bus; gamma is panel specific) |
+
+The ILI9488 and ST7796S sequences are not tested on hardware yet. Both use MADCTL 0x48 (portrait, BGR); the ST7796S
+turns inversion on (0x21) as the Zephyr shield does — if the picture is a negative, use 0x20. Unused sequences are removed
+by the linker, the image size does not change.
+
+```
+west build -b can_tft_panel app_panel -p always -- -DEXTRA_CONF_FILE="speed.conf;ramfunc.conf" -DCONFIG_TFT_CONTROLLER_ILI9486=y
+```
+
+or put the line into `prj.conf`, or pick it in `west build -t menuconfig`. All controllers run 320x480 portrait
+with the same scroll commands. The run-time display switch over CAN (command 9) still works as before.
+
+In the ILI9486 sequence the Memory Access Control (36h) value was changed from 0x28 to 0x48:
+
+```c
+// before:
+//Memory Access Control
+0x36,1,0x28,
+
+// after:
+//Memory Access Control: portrait 320x480 like the R61581 (MX), BGR order; MV (B5) must stay 0 for scrolling.
+//If red and blue are swapped on a given module, use 0x40 (RGB order).
+0x36,1,0x48,
+```
+
+0x28 sets MV (row/column exchange): the picture turns into 480x320 landscape, while the whole panel UI is laid out
+for 320x480 portrait, and hardware scrolling of the CAN frame viewer does not work with MV set. 0x48 gives the same
+orientation as 0x40 of the R61581, with the BGR colour order that ILI9486 modules usually have.
+
+What to check on a real ILI9486 module:
+
+1. Colours — if red and blue are swapped, use 0x40 instead of 0x48.
+2. Inversion — some ILI9486 modules show a negative picture; then replace 0x20 (Display Inversion OFF) with 0x21.
+3. Scrolling in the CAN frame viewer.
 
 ## Project layout
 
 | Path | Purpose |
 |---|---|
-| `src/main.c` | Zephyr glue: `panel_early_init` (GPIO, node address and speed from the 74HC165), CAN (bit rate, filters from `Stanok`, receive callback `rx_cb` into a 128-frame `k_msgq`), IWDG, NVS, `k_timer` 500 ms (relay, was TIM7) and 5 ms (keys, was TIM14), then `panel_main()` (interface thread; the process thread `hw` is started from it, see Threads) |
+| `src/main.c` | Zephyr glue: `panel_early_init` (GPIO, default settings), CAN (bit rate, filters from `Stanok`, receive callback `rx_cb` into a 128-frame `k_msgq`), IWDG, NVS, `k_timer` 500 ms (relay, was TIM7) and 5 ms (keys, was TIM14), then `panel_main()` (interface thread; the process thread `hw` is started from it, see Threads) |
 | `src/panel.c` | panel logic: screens, thermostats, relay delay, counter, frame viewer (ported from the bare-metal firmware, now edited directly) |
 | `src/ui/*.h` | UI code: `tft_panel_8bit.h` (driver, byte-code widget interpreter, scrolling), `tft_widgets.h` (screens and widgets), `tft_screens.h`, `CANOpen.h`, `fonts.h` |
 | `boards/canmodule/can_tft_panel/` | board files (devicetree, defconfig) |
@@ -90,6 +138,26 @@ The panel code is split into two halves, `hw_step` and `ui_step` in `src/panel.c
 - While the viewer is open `hw_step` does nothing (the viewer reads the frames itself), the thread sleeps.
 - The watchdog is fed by `panel_alive()` only when both halves have run since the last feed.
 - `dynamic_build_widgets` decrements the widget `status` before drawing, so a redraw request set by the process thread meanwhile is not lost.
+
+## Output refresh and heartbeat
+
+The PLC outputs (die heater, punch heater, cylinder) are commanded on change. If the PLC resets (watchdog, brown-out
+during a mains sag) its outputs come up off while the panel still believes the heaters are on. So `outputs_state_refresh()`
+sends the wanted state of all three outputs again every second (with the value + mask command this is harmless), and
+`heartbeat_transmit()` sends the heartbeat 0x700 + node (0x701) every second with the NMT state, in the viewer too.
+The PLC (`plc-can`) switches its outputs off when this heartbeat stops for 3 s.
+
+Under bus errors a refresh frame and a state change of the same output can leave in the wrong order (the bxCAN driver
+sends frames with the same identifier in mailbox order); the next refresh, one second later, repairs it.
+
+## Temperature faults
+
+| Screen | Cause | Thermostat |
+|---|---|---|
+| `---` | thermocouple open: the PLC sends 0xFFFF (anything above 999 counts) | heater off, no ON until valid data |
+| `CAn` | no temperature frame for 3 s (`TEMPERATURE_TIMEOUT_MS`), also at start-up until the first frame | heater off, no ON until valid data |
+
+The timeout restarts when the viewer is closed (frames are not processed while it is open).
 
 ## Display driver
 
@@ -160,11 +228,12 @@ The tests catch intentional breakage of the code (checked by mutation). They do 
 ## TODO
 
 - Settings screens (die and punch thresholds, relay delay, product counter reset) and saving settings to NVS (the product counter is not saved)
-- Check on hardware: TFT GPIO (`panel_early_init`), key polling (`k_timer` 5 ms), node address and CAN speed from the 74HC165
+- Node address change at run time: `panel_apply_node_id()` recomputes the ids, but the CAN filters are installed at start-up and would have to be re-added
 - Race on the relay `stat` between the `k_timer` (ISR) and the main loop (same as before between TIM7 and `main`)
 - Optional: draw a whole text line in one window to speed the display up further (estimated, not measured)
 
 ## Known notes
 
 - `tft_widgets.h` lines 127–128 and 215–216: the initial temperature text is `0x30` ("0"), a space (`0x20`) was agreed instead
-- `tft_panel_8bit.h`, `widget_print_temp`: `'-'` instead of `0x20` (the screen looks empty anyway because of the `number32pt` font)
+- `console8pt` (CAN frame viewer): digits, Latin and Cyrillic capitals redrawn 5×9 on rows 0..8, all glyphs centred in the 8×11 cell (column 0 is the gap); box-drawing 0xB0..0xBB unchanged
+- `number32pt` now has the glyphs `-`, `C`, `A`, `n` at codes 0x40..0x43 (after the icons 0x3A..0x3F), so `---` and `CAn` are visible
