@@ -1,0 +1,6 @@
+board:
+  name: plc_can_module
+  full_name: PLC CAN module 220V
+  vendor: canmodule
+  socs:
+    - name: stm32f072xb

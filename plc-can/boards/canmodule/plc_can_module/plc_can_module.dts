@@ -1,0 +1,203 @@
+/*
+ * Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * PLC CAN module 220V (schematic MODULE_CAN_PLC_module_STM32100x100):
+ * STM32F072CB, HSE 8 MHz -> PLL 48 MHz, isolated CAN (ISO1050) on PB8/PB9,
+ * 6 optocoupler inputs, mains detector, 8 triac outputs, 2 x MAX6675, 74HC165 address switch.
+ */
+
+/dts-v1/;
+
+#include <st/f0/stm32f072Xb.dtsi>
+#include <st/f0/stm32f072c(8-b)tx-pinctrl.dtsi>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+	compatible = "canmodule,plc-can-module";
+	model = "PLC CAN module 220V";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &code_partition;
+		zephyr,canbus = &can1;
+	};
+
+	aliases {
+		watchdog0 = &iwdg;
+		led-status = &led_status;
+		led-error = &led_error;
+		thermocouple1 = &thermocouple1;
+		thermocouple2 = &thermocouple2;
+	};
+
+	/* LEDs: anode on 3.3 V, cathode through 1 kOhm to the pin -> on at low level */
+	leds {
+		compatible = "gpio-leds";
+
+		led_status: led_status {
+			gpios = <&gpiob 0 GPIO_ACTIVE_LOW>;
+			label = "STATUS";
+		};
+
+		led_error: led_error {
+			gpios = <&gpiob 1 GPIO_ACTIVE_LOW>;
+			label = "ERROR";
+		};
+	};
+
+	/*
+	 * Inputs 1..6: dry contact to GND on the field side, optocoupler PC817C, pull-up 1 kOhm to 3.3 V.
+	 * Contact closed -> low level on the pin -> the key is "pressed".
+	 */
+	inputs: inputs {
+		compatible = "gpio-keys";
+		debounce-interval-ms = <20>;
+
+		input1: input1 {
+			gpios = <&gpioa 8 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_1>;
+		};
+
+		input2: input2 {
+			gpios = <&gpioa 9 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_2>;
+		};
+
+		input3: input3 {
+			gpios = <&gpioa 10 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_3>;
+		};
+
+		input4: input4 {
+			gpios = <&gpioa 11 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_4>;
+		};
+
+		input5: input5 {
+			gpios = <&gpioa 12 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_5>;
+		};
+
+		input6: input6 {
+			gpios = <&gpioa 15 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_6>;
+		};
+	};
+
+	/*
+	 * Mains detector: PC814A through 47 nF + 47 kOhm, output smoothed by 4.7 uF.
+	 * Low level while 220 V is present. A longer debounce rides over the 100 Hz ripple.
+	 */
+	mains: mains {
+		compatible = "gpio-keys";
+		debounce-interval-ms = <100>;
+
+		mains_present: mains_present {
+			gpios = <&gpiob 2 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_POWER>;
+		};
+	};
+
+	zephyr,user {
+		/* outputs 0..7: ULN2803 -> MOC3063 -> BTA204 triac, high level = output on */
+		output-gpios = <&gpioa 0 GPIO_ACTIVE_HIGH>, <&gpioa 1 GPIO_ACTIVE_HIGH>,
+			       <&gpioa 2 GPIO_ACTIVE_HIGH>, <&gpioa 3 GPIO_ACTIVE_HIGH>,
+			       <&gpioa 4 GPIO_ACTIVE_HIGH>, <&gpioa 5 GPIO_ACTIVE_HIGH>,
+			       <&gpioa 6 GPIO_ACTIVE_HIGH>, <&gpioa 7 GPIO_ACTIVE_HIGH>;
+
+		/* 74HC165 with the DIP switch SW1: node address in bits 0..6 */
+		address-data-gpios  = <&gpiob 4 GPIO_ACTIVE_HIGH>;
+		address-clock-gpios = <&gpiob 3 GPIO_ACTIVE_HIGH>;
+		address-load-gpios  = <&gpioc 13 GPIO_ACTIVE_LOW>;
+	};
+};
+
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(8)>;
+	status = "okay";
+};
+
+&pll {
+	prediv = <1>;
+	mul = <6>;
+	clocks = <&clk_hse>;
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&pll>;
+	clock-frequency = <DT_FREQ_M(48)>;
+	ahb-prescaler = <1>;
+	apb1-prescaler = <1>;
+};
+
+&gpioa {
+	status = "okay";
+};
+
+&gpiob {
+	status = "okay";
+};
+
+&gpioc {
+	status = "okay";
+};
+
+&iwdg {
+	status = "okay";
+};
+
+&can1 {
+	pinctrl-0 = <&can_rx_pb8 &can_tx_pb9>;
+	pinctrl-names = "default";
+	bitrate = <500000>;
+	status = "okay";
+};
+
+/*
+ * MAX6675 behind ADuM digital isolators. 750 kHz as in the CMSIS firmware (48 MHz / 64): the isolator
+ * delay in both directions plus the MAX6675 output delay must fit into half an SCK period.
+ * The CS order keeps the frame of the CMSIS firmware: temperature 1 = PB11, temperature 2 = PB12
+ * (the schematic names them the other way round: MCU_CS1 = PB12, MCU_CS2 = PB11).
+ */
+&spi2 {
+	pinctrl-0 = <&spi2_sck_pb13 &spi2_miso_pb14>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpiob 11 GPIO_ACTIVE_LOW>, <&gpiob 12 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	thermocouple1: max6675@0 {
+		compatible = "maxim,max6675";
+		reg = <0>;
+		spi-max-frequency = <750000>;
+	};
+
+	thermocouple2: max6675@1 {
+		compatible = "maxim,max6675";
+		reg = <1>;
+		spi-max-frequency = <750000>;
+	};
+};
+
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* code: 124 KB */
+		code_partition: partition@0 {
+			label = "code";
+			reg = <0x00000000 0x0001f000>;
+			read-only;
+		};
+
+		/* settings (NVS): the last 4 KB */
+		storage_partition: partition@1f000 {
+			label = "storage";
+			reg = <0x0001f000 0x00001000>;
+		};
+	};
+};

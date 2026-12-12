@@ -1,0 +1,69 @@
+# Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# PLC CAN module application options
+
+mainmenu "PLC CAN module"
+
+menu "PLC CAN module"
+
+config PLC_NODE_ADDRESS_DEFAULT
+	int "Node address when the DIP switch reads 0"
+	range 1 127
+	default 3
+	help
+	  The panel expects the PLC at node address 3.
+
+config PLC_CAN_BITRATE
+	int "CAN bit rate"
+	default 500000
+	help
+	  Fixed, as in the CMSIS firmware: bit 7 of the DIP switch is ignored.
+
+config PLC_START_OPERATIONAL
+	bool "Start in the NMT operational state"
+	default y
+	help
+	  The panel never sends NMT start, so the module must start operational
+	  (as the CMSIS firmware did). Without it the module waits for NMT start
+	  in pre-operational, as CANopen prescribes.
+
+config PLC_INPUTS_PERIOD_MS
+	int "Input state repeat period, ms"
+	range 50 5000
+	default 200
+	help
+	  The input byte is sent at once on every change and again with this period,
+	  so a lost frame does not leave the receiver with a wrong state.
+
+config PLC_TEMPERATURE_PERIOD_MS
+	int "Thermocouple read and send period, ms"
+	range 250 10000
+	default 500
+	help
+	  The MAX6675 needs up to 220 ms per conversion.
+
+config PLC_HEARTBEAT_PERIOD_MS
+	int "Heartbeat period, ms"
+	range 100 10000
+	default 1000
+
+config PLC_MASTER_NODE_ADDRESS
+	int "Node address of the master whose heartbeat is watched (0 - off)"
+	range 0 127
+	default 1
+	help
+	  The panel (node 1 by default) sends a heartbeat every second. The watch
+	  starts with its first heartbeat; after that the outputs are switched off
+	  when it is missing for CONFIG_PLC_MASTER_TIMEOUT_MS. A panel without a
+	  heartbeat (older firmware) never starts the watch.
+
+config PLC_MASTER_TIMEOUT_MS
+	int "Master heartbeat timeout, ms"
+	range 500 60000
+	default 3000
+	depends on PLC_MASTER_NODE_ADDRESS > 0
+
+endmenu
+
+source "Kconfig.zephyr"

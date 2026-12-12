@@ -1,0 +1,14 @@
+identifier: plc_can_module
+name: PLC CAN module 220V
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+ram: 16
+flash: 124
+supported:
+  - can
+  - gpio
+  - spi
+  - watchdog
+vendor: canmodule
