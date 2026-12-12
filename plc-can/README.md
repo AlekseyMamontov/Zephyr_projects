@@ -1,7 +1,6 @@
 # PLC CAN module 220V — Zephyr firmware
 
-**English** | [Українська](README_uk.md) | [Русский](README_ru.md)
-
+**English** | [Українська](README_uk.md) 
 CAN I/O module for the machine controlled by the CAN TFT panel (`app_panel`): 6 dry-contact inputs, a mains (220 V)
 detector, 8 triac outputs and 2 K-type thermocouples. This is the Zephyr port of the CMSIS firmware
 `PLC_CAN_module_220V`. The CAN frames stay the same, so the panel works with it unchanged.
