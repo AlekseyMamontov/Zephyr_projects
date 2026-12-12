@@ -1,4 +1,4 @@
-/* Zephyr glue for the CAN_TFT panel: CAN (speed and address from the 74HC165, filters -> k_msgq), watchdog,
+/* Zephyr glue for the CAN_TFT panel: CAN (bit rate and address from the settings, filters -> k_msgq), watchdog,
  * NVS, relay and key timers. All panel logic (UI, thermostats) is the project's original code, see panel.c */
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/can.h>
@@ -60,7 +60,7 @@ extern void panel_hw_loop(void);
 
 void panel_lock(void){   k_mutex_lock(&panel_mtx, K_FOREVER); }
 void panel_unlock(void){ k_mutex_unlock(&panel_mtx); }
-void panel_idle(void){   k_msleep(5); }
+void panel_idle(void){   k_msleep(2); }   /* both halves yield here; keys are polled by a 5 ms timer */
 
 static void hw_entry(void *a, void *b, void *c){ panel_hw_loop(); }
 void panel_start_hw(void){
@@ -87,7 +87,7 @@ int main(void){
 	struct flash_pages_info info;
 	uint32_t ids[8], n;
 
-	/* Panel GPIO, node address and CAN speed (74HC165), default settings */
+	/* Panel GPIO and default settings; the node address and CAN speed come from the settings */
 	uint32_t bitrate = panel_early_init();
 
 	/* CAN: bit rate and filters instead of bxCAN registers */

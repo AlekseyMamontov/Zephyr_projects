@@ -15,13 +15,13 @@ extern uint8_t NMT_command, NMT_status;
 
 /* Receive a frame from the Zephyr queue. NMT frames (id 0) are handled here (previously in the CEC_CAN handler)
  * and are also returned so that they reach the frame viewer. */
-static uint8_t zephyr_read_can(struct CAN_frame *fr){
+static uint8_t zephyr_read_can(struct CAN_frame *fr, k_timeout_t wait){
 	struct can_frame f;
-	while(k_msgq_get(&rx_msgq,&f,K_MSEC(2)) == 0){
+	while(k_msgq_get(&rx_msgq,&f,wait) == 0){
 		if((f.flags & CAN_FRAME_RTR) || f.dlc == 0) continue;
-		if(f.id == 0){
-			if(f.dlc >= 2 && (f.data[0] == 0 || f.data[0] == can_id)){
-				NMT_command = f.data[1];
+		if(f.id == 0){                 /* CiA 301: byte 0 - command, byte 1 - node address (0 = all nodes) */
+			if(f.dlc >= 2 && (f.data[1] == 0 || f.data[1] == can_id)){
+				NMT_command = f.data[0];
 				switch(NMT_command){
 				case NMT_start: NMT_status = NMT_status_Operational; break;
 				case NMT_pre_operational: NMT_status = NMT_status_Pre_Operational; break;
@@ -65,9 +65,22 @@ uint8_t buffer_keys[MAX_BUFFER_KEY];
 struct KEY_buffer TFT_panel_keys;
 
 
+/* Display controller chosen at build time (Kconfig "TFT display controller") */
+#if defined(CONFIG_TFT_CONTROLLER_ILI9486)
+#define TFT_INIT_SEQUENCE init_ili9486
+#elif defined(CONFIG_TFT_CONTROLLER_ILI9488)
+#define TFT_INIT_SEQUENCE init_ili9488
+#elif defined(CONFIG_TFT_CONTROLLER_ST7796S)
+#define TFT_INIT_SEQUENCE init_st7796s
+#elif defined(CONFIG_TFT_CONTROLLER_R61581_V2)
+#define TFT_INIT_SEQUENCE r61581_v2
+#else
+#define TFT_INIT_SEQUENCE init_r61581
+#endif
+
 struct TFT_panel TFT_CAN_module={
 
-	.init_tft = init_r61581,
+	.init_tft = TFT_INIT_SEQUENCE,
 	.screens = 	&Screen1,
     .window = 	&Panel_win,
 	.msg_can_buffer = &TFT_can_buffer,
@@ -255,6 +268,10 @@ const struct Ram_to_Flash_block defStanok={
 		.correct_temp_punch = 0,
 	    .stat_delay = 0,
 
+		// node address and bus speed (menu / SDO)
+		.node_id = 1,
+		.can_speed = 0,
+
 	    // id_msg_object
 	    .id_matrix = txPDO2+0x03,
 	    .matrix_mask ={0x0000FFFF,0},
@@ -338,6 +355,70 @@ static void view_can_service(void){
 	panel_unlock();
 }
 
+/* ---- Temperature data timeout ----
+ * The PLC sends the temperatures every 500 ms. Without a frame for TEMPERATURE_TIMEOUT_MS the value becomes
+ * TEMP_NO_DATA: the thermostat takes it as a fault (heater off) and the screen shows "CAn" instead of the last value,
+ * so a lost module is told apart from a thermocouple break ("---"). */
+#define TEMPERATURE_TIMEOUT_MS 3000
+
+static uint32_t matrix_temperature_time;
+static uint32_t punch_temperature_time;
+
+static void temperature_timeout_check(uint32_t last_frame_time, struct Data_can_msg* message){
+
+	if(*(message->data_msg) == TEMP_NO_DATA) return;
+	if(panel_ms() - last_frame_time < TEMPERATURE_TIMEOUT_MS) return;
+
+	*(message->data_msg) = TEMP_NO_DATA;
+	*(message->status) = 1;                      // redraw
+}
+
+/* The viewer does not process frames: give the module a full timeout after leaving it */
+static void temperature_timeout_restart(void){
+
+	matrix_temperature_time = panel_ms();
+	punch_temperature_time = matrix_temperature_time;
+}
+
+/* ---- Output refresh and heartbeat ----
+ * The PLC outputs are commanded only on change. If the PLC resets (watchdog, brown-out during a mains sag) its
+ * outputs come up off while the panel still believes the heaters are on, and the machine cools down silently.
+ * So the wanted state of every output is sent again once a second; with the value + mask command it is harmless.
+ * The heartbeat (0x700 + node, NMT state) lets the PLC switch its outputs off when the panel is gone. */
+#define OUTPUTS_REFRESH_PERIOD_MS 1000
+#define HEARTBEAT_PERIOD_MS       1000
+
+static uint32_t outputs_refresh_next_time;
+static uint32_t heartbeat_next_time;
+
+static void outputs_state_refresh(void){
+
+	uint32_t now = panel_ms();
+
+	if((int32_t)(now - outputs_refresh_next_time) < 0) return;
+	outputs_refresh_next_time = now + OUTPUTS_REFRESH_PERIOD_MS;
+
+	// a busy controller is not retried here: the next refresh is one period away
+	CAN_transmit((*(matrix_thermostat.stat) & THERMO_ON_OFF) ? matrix_thermostat.msg_on : matrix_thermostat.msg_off);
+	CAN_transmit((*(punch_thermostat.stat) & THERMO_ON_OFF) ? punch_thermostat.msg_on : punch_thermostat.msg_off);
+	CAN_transmit((*(push_pnevmocylindr.stat) & RELE_ON) ? push_pnevmocylindr.msg_on : push_pnevmocylindr.msg_off);
+}
+
+static void heartbeat_transmit(void){
+
+	CAN_TxMailBox_TypeDef heartbeat;
+	uint32_t now = panel_ms();
+
+	if((int32_t)(now - heartbeat_next_time) < 0) return;
+	heartbeat_next_time = now + HEARTBEAT_PERIOD_MS;
+
+	heartbeat.TIR  = (heartbroken << 21) | 0x01;   // 0x700 + node address
+	heartbeat.TDTR = 1;
+	heartbeat.TDLR = NMT_status;                   // 0x05 operational, 0x04 stopped, 0x7F pre-operational
+	heartbeat.TDHR = 0;
+	CAN_transmit(&heartbeat);
+}
+
 /* ---- Process half: CAN frames, thermostats, relay (everything that touches the machine) ----
  * Runs in the `hw` thread (priority above the interface half) and holds panel_lock() for the whole pass.
  * Returns 1 when it did nothing (viewer open: the process is not serviced). */
@@ -348,10 +429,15 @@ static uint8_t hw_step(void){
 	uint64_t can_msg_data,*can_mask;
 	uint32_t data32b;
 
+	uint8_t got = 0;
+
+	heartbeat_transmit();                                       // the panel is alive in the viewer too
+
 	if(TFT_CAN_module.screens == &Screen_view_can) return 1;   // the viewer reads the frames itself
 
-	// message processing
-	if(!zephyr_read_can(&can_msg)){
+	// message processing (K_NO_WAIT: panel_lock() is held, waiting here would block the interface half)
+	if(!zephyr_read_can(&can_msg, K_NO_WAIT)){
+		got = 1;
 
 		  can_msg_data = can_msg.msg[1];
 		  can_msg_data <<=32;
@@ -360,6 +446,7 @@ static uint8_t hw_step(void){
 		  // matrix
 		  if(can_msg.id == *(msg_matrix.id_msg)){
 			  if(can_msg.dlc > 3){
+				  matrix_temperature_time = panel_ms();
 				  can_mask = (uint64_t*)msg_matrix.mask_frame;
 				  data32b = (can_msg_data&(*can_mask)) >> *(msg_matrix.bit_offset);
 
@@ -374,6 +461,7 @@ static uint8_t hw_step(void){
 		  // punch
 		  if(can_msg.id == *(msg_punch.id_msg)){
 			  if(can_msg.dlc > 3){
+				  punch_temperature_time = panel_ms();
 				  can_mask = (uint64_t*)msg_punch.mask_frame;
 				  data32b = (can_msg_data&(*can_mask)) >> *(msg_punch.bit_offset);
 
@@ -465,9 +553,12 @@ static uint8_t hw_step(void){
 
 	view_can_resume();
 	Rele_delay_processing(&push_pnevmocylindr);
+	temperature_timeout_check(matrix_temperature_time, &msg_matrix);
+	temperature_timeout_check(punch_temperature_time, &msg_punch);
 	Thermostat_processing(&matrix_thermostat);
 	Thermostat_processing(&punch_thermostat);
-	return 0;
+	outputs_state_refresh();
+	return got ? 0 : 1;        // 1 - the queue was empty, the caller may sleep
 }
 
 /* ---- Interface half: keys, drawing, viewer ----
@@ -477,7 +568,7 @@ static uint8_t ui_step(void){
 	struct   CAN_frame can_msg;
 
 	if(TFT_CAN_module.screens == &Screen_view_can){   // viewer: receive a frame, print it, nothing else
-		if(!zephyr_read_can(&can_msg)){
+		if(!zephyr_read_can(&can_msg, K_MSEC(2))){
 			view_can_show(&can_msg);
 		}else{
 			view_can_idle();                              // no frames: counters and keys
@@ -553,7 +644,12 @@ int panel_main(void){
 void Thermostat_processing(struct Block_Thermostat* temp){
 
 	if(temp == NULL)return;
-	if(*(temp->stat)&THERMO_DISABLED)return;
+
+	if(*(temp->stat)&THERMO_DISABLED){                 // on == off: the thermostat is off, so is its heater
+		if((*(temp->stat) & THERMO_ON_OFF) && !CAN_transmit(temp->msg_off))
+			*(temp->stat) &= ~THERMO_ON_OFF;           // OFF is in the transmit queue (busy: next pass)
+		return;
+	}
 
 	uint16_t on = *(temp->on_temp),
 			 off = *(temp->off_temp),
@@ -736,6 +832,7 @@ void Screen_view_can_keys(struct TFT_panel* tft){
 
 		view_off_pending = 0;                            // if the OFF commands have not been sent yet - they are not needed
 		view_on_pending  = view_was_on;                  // switch back on the heaters that were on before entering (see view_can_resume)
+		temperature_timeout_restart();                   // frames were not processed while the viewer was open
 		tft_print_widget(tft, VIEW_CAN_SCROLL_OFF_WIDGET);   // switch scrolling off (widget)
 		panel_view_can(0);                                // restore the normal filters
 		tft->screens = tft->screens->next;               // Screen1
@@ -904,31 +1001,7 @@ struct CAN_frame can_f0;
 
 
 
-#define data_165 0x01 << 8
-#define pl_165   0x01 << 9
-#define sck_165  0x01 << 10
 
-uint32_t Read_addr_CAN(void){
-
-	   uint8_t addr = 0;
-	   uint8_t bit_addr =0;
-
-	   GPIOA->BSRR = pl_165 | sck_165;
-	   GPIOA->BRR = pl_165;//low
-	   GPIOA->BSRR = pl_165; //high
-
-	      // cycle 8 bit
-	      for(uint8_t b=0; b<8 ; b++){
-
-	    	  bit_addr = (GPIOA->IDR&data_165)?1:0;
-	          bit_addr <<= b;
-	          addr |=bit_addr;
-	          GPIOA->BRR = sck_165;
-	          GPIOA->BSRR = sck_165;
-
-	      };
-	   return addr;
-};
 
 
 
@@ -1161,24 +1234,14 @@ void default_load_ram(uint8_t* ram, uint8_t* flash,uint32_t size){
 #endif /* USE_FULL_ASSERT */
 
 /* ---------------- Zephyr: early panel initialisation ----------------
- * Called from src/main.c before CAN starts: GPIO ports for the TFT, node address and speed from the 74HC165,
- * default settings. Returns the CAN bit rate in bit/s. */
-uint32_t panel_early_init(void){
+ * Called from src/main.c before CAN starts: GPIO ports for the TFT and the default settings
+ * (node address and bus speed come from the settings, see panel_apply_node_id). Returns the CAN bit rate in bit/s. */
+/* CANopen identifiers from the node address in the settings (Stanok.node_id, set in the menu or over SDO).
+ * After changing the address at run time the CAN filters must be added again, so for now it takes effect at restart. */
+void panel_apply_node_id(void){
 
-	FLASH->ACR |= FLASH_ACR_PRFTBE;    // enable the flash prefetch buffer explicitly (Zephyr enables it by default anyway), as in the CMSIS version
-
-	RCC->AHBENR |= RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN;
-
-	GPIOA->MODER |= 0x145555;  GPIOA->OSPEEDR |= 0x3FFFF;
-	GPIOA->BSRR = pl_165 | sck_165;
-	GPIOB->MODER |= 0x5540;    GPIOB->OSPEEDR |= 0xFFD5;
-	GPIOB->BSRR = tft_RD|tft_WR|tft_RS|tft_CS|tft_RST;
-
-	default_load_ram((void*)&Stanok,(void*)&defStanok,sizeof(Stanok));
-
-	can_id = Read_addr_CAN();
-	can_speed = can_id&0x80?1:0;
-	can_id &= 0x7F;
+	can_id    = Stanok.node_id & 0x7F;
+	can_speed = Stanok.can_speed ? 1 : 0;
 
 	idRxPDO1 = rxPDO1 + can_id;  idRxPDO2 = rxPDO2 + can_id;
 	idRxPDO3 = rxPDO3 + can_id;  idRxPDO4 = rxPDO4 + can_id;
@@ -1186,6 +1249,21 @@ uint32_t panel_early_init(void){
 	idTxPDO3 = txPDO3 + can_id;  idTxPDO4 = txPDO4 + can_id;
 	idRxSDO = rxSDO + can_id;    idTxSDO = txSDO + can_id;
 	heartbroken = 0x700 + can_id;
+}
+
+uint32_t panel_early_init(void){
+
+	FLASH->ACR |= FLASH_ACR_PRFTBE;    // enable the flash prefetch buffer explicitly (Zephyr enables it by default anyway), as in the CMSIS version
+
+	RCC->AHBENR |= RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN;
+
+	GPIOA->MODER |= 0x5555;    GPIOA->OSPEEDR |= 0xFFFF;    // PA0..PA7 - TFT data bus; PA8..PA10 stay inputs (no shift register on the board)
+	GPIOB->MODER |= 0x5540;    GPIOB->OSPEEDR |= 0xFFD5;
+	GPIOB->BSRR = tft_RD|tft_WR|tft_RS|tft_CS|tft_RST;
+
+	default_load_ram((void*)&Stanok,(void*)&defStanok,sizeof(Stanok));
+
+	panel_apply_node_id();             // CANopen ids from Stanok.node_id
 
 	return can_speed ? 1000000 : 500000;
 }
