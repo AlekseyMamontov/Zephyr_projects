@@ -128,7 +128,7 @@ uint8_t matrix_temp[]={fSET_cursorXY(0,0),0x20,0x20,0x30,0,0};
 uint8_t matrix_temp_old[]={0x20,0x20,0x30,0,0};
 struct
 w_data_to_char matrix_data={
-	.data = TEMP_FAULT,
+	.data = TEMP_NO_DATA,
 	.len = 3,
 	.new_char = (matrix_temp+4),
 	.old_char = matrix_temp_old,
@@ -217,7 +217,7 @@ uint8_t punch_temp_old[]={0x20,0x20,0x30,0,0};
 struct w_data_to_char
 punch_data={
 	.status = 0,
-	.data = TEMP_FAULT,
+	.data = TEMP_NO_DATA,
 	.len = 3,
 	.new_char = (punch_temp+4),
 	.old_char = punch_temp_old,
@@ -520,7 +520,7 @@ struct tft_window Sensor_win={
 };
 static uint8_t
 screen1_ERR_off[]={fSET_cursorXY(0,0),fSET_font_color(0x84,0x10),0x3F,0,0},
-screen1_ERR_on[]={fSET_cursorXY(0,0),fSET_font_color(0xFF,0xE0),0x3F,0,0};
+screen1_ERR_on[] __attribute__((unused)) ={fSET_cursorXY(0,0),fSET_font_color(0xFF,0xE0),0x3F,0,0};   // pair for screen1_ERR_off, no widget uses it yet
 
 struct simple_txt n1_sensor={
 

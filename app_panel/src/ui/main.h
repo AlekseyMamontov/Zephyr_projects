@@ -52,7 +52,8 @@ struct Ram_to_Flash_block{
 	uint16_t stat_punch;
 	uint16_t correct_temp_punch;
     uint16_t stat_delay;
-    uint16_t reserv;// ==
+    uint8_t  node_id;      // CAN node address 1..127 (menu / SDO)
+    uint8_t  can_speed;    // 0 - 500 kbit/s, 1 - 1 Mbit/s
 
     // id_msg_object
     uint32_t id_matrix;
@@ -128,7 +129,7 @@ struct Data_can_msg{
 
 
 
-void init_controller_STM32F072(void);
+void panel_apply_node_id(void);          // recompute the CANopen ids after the node address changed (menu / SDO)
 uint8_t CAN_transmit (CAN_TxMailBox_TypeDef *tx);
 void Processing_SDO_Object(CAN_FIFOMailBox_TypeDef*);
 void Thermostat_processing(struct Block_Thermostat* temp);

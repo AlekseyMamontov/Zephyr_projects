@@ -79,7 +79,15 @@
 #define color_PURPLE	0x8010
 
 #define TEMP_MAX    999       // maximum displayed temperature (a 3-digit field)
-#define TEMP_FAULT  0xFFFF    // no data / thermocouple break
+#define TEMP_FAULT  0xFFFF    // thermocouple break (the PLC sends 0xFFFF; any value above TEMP_MAX is taken as this)
+#define TEMP_NO_DATA 0xFFFE   // no temperature frame from the module for TEMPERATURE_TIMEOUT_MS (set by the panel)
+
+// number32pt: blank, digits '0'..'9', icons 0x3A..0x3F (230V, button off/on, pim, pin, ERROR),
+// then these glyphs (only with that font)
+#define NUMBER32_DASH      0x40   // '-'
+#define NUMBER32_LETTER_C  0x41   // 'C'
+#define NUMBER32_LETTER_A  0x42   // 'A'
+#define NUMBER32_LETTER_N  0x43   // 'n'
 
 
 volatile uint16_t tft_pause_ms = 0;
@@ -659,9 +667,9 @@ uint16_t x0,x1,y0,y1;
 	};
 	if(symvol >= 0x20){
 
-		//temporary
+		// number32pt holds a blank, '0'..'9', the icons 0x3A..0x3F and the glyphs 0x40..0x43 (NUMBER32_*), the rest is blank
 		if(window->font == number32pt){
-			symvol = (symvol>0x2F && symvol<0x40)? symvol-0x0f :  0x20 ;
+			symvol = (symvol>0x2F && symvol<0x44)? symvol-0x0f :  0x20 ;
 		}
 
 	symvol = symvol - 0x20;
@@ -1181,7 +1189,7 @@ void widget_print_data(void* str){
 };
 
 
-// print : temp > TEMP_MAX (TEMP_FAULT =  "---")
+// print : TEMP_NO_DATA = "CAn" (no frames from the module), other values above TEMP_MAX = "---" (thermocouple break)
 
 void widget_print_temp(void* str){
 
@@ -1190,8 +1198,13 @@ void widget_print_temp(void* str){
 	struct w_data_to_char* txt = (struct w_data_to_char *) str;
 	uint8_t stat = 0;
 
-	if(txt->data > TEMP_MAX){
-		for(uint8_t i=0;i<txt->len;i++) *(txt->new_char+i) = '-';   // 0x2D
+	if(txt->data == TEMP_NO_DATA && txt->len >= 3){
+		for(uint8_t i=0;i<txt->len;i++) *(txt->new_char+i) = 0x20;
+		*(txt->new_char+txt->len-3) = NUMBER32_LETTER_C;
+		*(txt->new_char+txt->len-2) = NUMBER32_LETTER_A;
+		*(txt->new_char+txt->len-1) = NUMBER32_LETTER_N;
+	}else if(txt->data > TEMP_MAX){
+		for(uint8_t i=0;i<txt->len;i++) *(txt->new_char+i) = NUMBER32_DASH;
 	}else{
 		tft_convert_data_to_char(txt->new_char,txt->data,txt->len);
 	}
@@ -1497,6 +1510,7 @@ uint8_t mask_alfa[]={
 };
 
 
+#if 0   /* unfinished: it only sets the window, nothing is drawn yet. Enable when the oval is implemented. */
 void window_oval(struct tft_window* win,uint8_t bits){
 
 	uint16_t nX = win->image_x1 > win->image_x0? win->image_x1 - win->image_x0 :
@@ -1512,6 +1526,7 @@ void window_oval(struct tft_window* win,uint8_t bits){
 
 
 };
+#endif
 
 
 
