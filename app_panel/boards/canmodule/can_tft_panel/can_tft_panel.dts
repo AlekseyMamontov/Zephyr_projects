@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * The board is based on usbcan_iso (the same STM32F072CB, HSE 8 MHz -> PLL 48 MHz, CAN on PB8/PB9).
- * USB and LEDs are removed, panel pins are added: TFT 8080 (8 bit), 3 keys, 74HC165 with the node address.
+ * USB and LEDs are removed, panel pins are added: TFT 8080 (8 bit) and 3 keys.
  */
 
 /dts-v1/;
@@ -60,11 +60,6 @@
 		tft-rs-gpios  = <&gpiob 5 GPIO_ACTIVE_HIGH>;	/* 0 - command, 1 - data */
 		tft-cs-gpios  = <&gpiob 6 GPIO_ACTIVE_LOW>;
 		tft-rst-gpios = <&gpiob 7 GPIO_ACTIVE_LOW>;
-
-		/* 74HC165: node address (low 7 bits) and the CAN speed select bit (high) */
-		addr-data-gpios = <&gpioa 8 0>;
-		addr-pl-gpios   = <&gpioa 9 0>;
-		addr-sck-gpios  = <&gpioa 10 0>;
 	};
 };
 
