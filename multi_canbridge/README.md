@@ -11,7 +11,8 @@ in a web page and streams it to PC tools over Wi-Fi.
 The firmware is built on [Zephyr RTOS](https://zephyrproject.org/). The bridge hot path runs
 directly on the STM32 FDCAN registers.
 
-![MULTI CANBRIDGE](docs/board.webp)
+<img width="800" alt="image" src="https://github.com/user-attachments/assets/5503d248-2554-428d-b192-51fbdbaa5c6b" />
+
 
 > **Status: work in progress.** The internal bus, the commands and the web page are verified
 > on hardware. Bridge forwarding under load, GVRET and USB/IP build and pass host-side
