@@ -1,0 +1,10 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * MCU1: the two external bridge channels (FDCAN2, FDCAN3) are driven at register
+ * level by this application, so Zephyr must not claim them. The internal bus
+ * (FDCAN1) stays with the Zephyr CAN driver.
+ */
+
+&fdcan2 { status = "disabled"; };   /* can-ext-a */
+&fdcan3 { status = "disabled"; };   /* can-ext-b */

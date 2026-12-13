@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "MULTI CANBRIDGE ESP32-S3 web demo"
+
+menu "MULTI CANBRIDGE web demo"
+
+config APP_AP_SSID
+	string "Access point SSID"
+	default "MULTI_CANBRIDGE"
+
+config APP_AP_PSK
+	string "Access point password (empty = open network, else min. 8 chars)"
+	default "multicanbridge"
+
+config APP_AP_IP
+	string "Access point IPv4 address"
+	default "192.168.4.1"
+
+config APP_AP_NETMASK
+	string "Access point netmask"
+	default "255.255.255.0"
+
+config APP_STA_SSID
+	string "Home Wi-Fi SSID (empty = do not connect as a station)"
+	default ""
+
+config APP_STA_PSK
+	string "Home Wi-Fi password"
+	default ""
+
+config APP_HTTP_PORT
+	int "HTTP port"
+	default 80
+
+config APP_GVRET_PORT
+	int "GVRET (SavvyCAN) TCP port"
+	default 23
+	help
+	  SavvyCAN always connects to GVRET network devices on port 23.
+
+config APP_USBIP_PORT
+	int "USB/IP server TCP port"
+	default 3240
+	help
+	  Standard USB/IP port; the Linux usbip tool uses it.
+
+config APP_USBIP_VENDOR_ID
+	hex "USB vendor ID of the virtual gs_usb adapter"
+	default 0x1d50
+	help
+	  0x1d50:0x606f is the original gs_usb / candleLight ID, present in the
+	  Linux gs_usb driver's ID table in every kernel. CANnectivity's
+	  0x1209:0xca01 needs a newer kernel or a new_id udev rule.
+
+config APP_USBIP_PRODUCT_ID
+	hex "USB product ID of the virtual gs_usb adapter"
+	default 0x606f
+
+config APP_GVRET_STREAM_AT_START
+	bool "Stream frames to SavvyCAN right after power-up"
+	help
+	  Off by default: streaming is switched on with the GVRET button at the
+	  top of the web page.
+
+config APP_GVRET_DISCOVERY
+	bool "Announce the GVRET server with a UDP beacon (SavvyCAN device scan)"
+	default y
+
+config APP_GVRET_DISCOVERY_ADDRESS
+	string "Address the discovery beacon is sent to"
+	default "192.168.4.255"
+	depends on APP_GVRET_DISCOVERY
+	help
+	  Directed broadcast of the access-point network (see APP_AP_IP).
+
+# Extra file descriptors for the HTTP server sockets (listening + clients + eventfd)
+config ZVFS_OPEN_ADD_SIZE_APP
+	int "Extra fds for the web server"
+	default 16
+
+endmenu
+
+source "Kconfig.zephyr"

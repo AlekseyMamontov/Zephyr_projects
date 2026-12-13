@@ -1,0 +1,14 @@
+identifier: multi_canbridge/stm32g473xx/mcu3
+name: MULTI CANBRIDGE MCU3
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+  - gnuarmemb
+ram: 128
+flash: 128
+supported:
+  - can
+  - gpio
+  - spi
+vendor: canmodule

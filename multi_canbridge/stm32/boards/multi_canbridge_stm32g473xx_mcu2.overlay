@@ -1,0 +1,11 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * MCU2: external channels FDCAN1 (can-ext-a) and FDCAN3 (can-ext-b) are ours;
+ * internal bus FDCAN2 stays with Zephyr. Point the default canbus at FDCAN2.
+ */
+
+/ { chosen { zephyr,canbus = &fdcan2; }; };
+
+&fdcan1 { status = "disabled"; };   /* can-ext-a */
+&fdcan3 { status = "disabled"; };   /* can-ext-b */

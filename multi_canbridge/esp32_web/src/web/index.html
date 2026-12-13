@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MULTI CANBRIDGE</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #12161c; color: #e6e9ee; }
+  header { padding: 14px 18px; background: #1c232c; border-bottom: 1px solid #2a333f;
+           display: flex; align-items: center; justify-content: space-between; }
+  header h1 { margin: 0; font-size: 20px; }
+  header small { color: #8a96a6; }
+  .lang button { margin: 0 0 0 6px; padding: 6px 10px; font-size: 13px; }
+  .topbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  #gvret_button { margin: 0; padding: 8px 12px; font-size: 14px; }
+  #gvret_button.streaming { background: #15803d; }
+  main { padding: 14px; max-width: 820px; }
+  h2 { font-size: 16px; margin: 0 0 10px; color: #c9d1dc; }
+  .card { background: #1c232c; border: 1px solid #2a333f; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 5px 0; border-bottom: 1px solid #262e39; }
+  td:first-child { color: #8a96a6; width: 45%; }
+  tr:last-child td { border-bottom: none; }
+  button { font-size: 15px; padding: 10px 12px; margin: 0 6px 6px 0; border: 0; border-radius: 8px;
+           background: #3a4452; color: #fff; cursor: pointer; }
+  button.on  { background: #2f6fed; }
+  button.go  { background: #15803d; }
+  button.stop{ background: #b91c1c; }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #3a4452;
+         vertical-align: middle; margin-right: 8px; }
+  .dot.on { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+  .nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .node { border: 1px solid #2a333f; border-radius: 8px; padding: 12px; }
+  .node .title { font-weight: 600; margin-bottom: 6px; font-size: 17px; }
+  .row { margin-top: 8px; }
+  .label { color: #8a96a6; font-size: 13px; margin: 8px 0 4px; }
+  .muted { color: #8a96a6; font-size: 13px; }
+  /* CAN terminal: one frame per line (no wrapping, scroll sideways on a phone),
+     always at least 8 lines high, up to 16 lines (the ESP32 keeps the last 16 frames) */
+  pre { margin: 0; font-size: 12px; line-height: 1.5; white-space: pre; overflow: auto;
+        min-height: calc(1.5em * 8); max-height: calc(1.5em * 16 + 4px);
+        background: #0d1117; border: 1px solid #262e39; border-radius: 6px; padding: 6px 8px; }
+  #msg { min-height: 1.3em; margin-bottom: 10px; }
+  #msg.bad { color: #f87171; }
+  #msg.ok  { color: #4ade80; }
+  .new_frame { color: #4ade80; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>MULTI CANBRIDGE</h1>
+    <small data-text="subtitle"></small>
+  </div>
+  <div class="topbar">
+    <button id="gvret_button" data-action="gvret">GVRET</button>
+    <div class="lang">
+      <button id="lang_en" data-action="language" data-language="en">EN</button>
+      <button id="lang_uk" data-action="language" data-language="uk">UA</button>
+    </div>
+  </div>
+</header>
+<main>
+  <div id="msg"></div>
+
+  <div class="card">
+    <h2 data-text="bridges"></h2>
+    <div class="nodes" id="nodes"></div>
+    <div class="row">
+      <button class="go"   data-command="bridge 0 3" data-text="all_on"></button>
+      <button class="stop" data-command="bridge 0 0" data-text="all_off"></button>
+      <button data-command="ping 0" data-text="ping_all"></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 data-text="log_title"></h2>
+    <div class="row" style="margin-top:0">
+      <button id="pause" data-action="pause"></button>
+      <button data-action="clear" data-text="clear"></button>
+    </div>
+    <pre id="frames">-</pre>
+  </div>
+
+  <div class="card">
+    <h2 data-text="controller"></h2>
+    <table>
+      <tr><td data-text="state"></td><td id="can_state">-</td></tr>
+      <tr><td data-text="errors"></td><td id="can_errors">-</td></tr>
+      <tr><td data-text="received"></td><td id="can_rx">-</td></tr>
+      <tr><td data-text="mirror_frames"></td><td id="can_mirror_rx">-</td></tr>
+      <tr><td data-text="sent"></td><td id="can_tx">-</td></tr>
+      <tr><td>SavvyCAN (GVRET, TCP 23)</td><td id="gvret">-</td></tr>
+      <tr><td>Linux gs_usb (USB/IP, TCP 3240)</td><td id="usbip">-</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>ESP32-S3</h2>
+    <table>
+      <tr><td data-text="board"></td><td id="board">-</td></tr>
+      <tr><td data-text="uptime"></td><td id="uptime">-</td></tr>
+      <tr><td data-text="temperature"></td><td id="temp">-</td></tr>
+      <tr><td data-text="access_point"></td><td id="ap">-</td></tr>
+      <tr><td data-text="clients"></td><td id="clients">-</td></tr>
+      <tr><td data-text="home_ip"></td><td id="sta">-</td></tr>
+    </table>
+  </div>
+</main>
+<script>
+/* ---- texts in both languages ----
+ * The page runs in the phone's browser; the ESP32 only serves this file once
+ * and then answers small JSON requests. Switching the language costs the board
+ * nothing. */
+const TEXTS = {
+  en: {
+    subtitle: "ESP32-S3 · Zephyr · internal CAN bus 1 Mbit/s",
+    bridges: "Bridges", all_on: "All bridges ON", all_off: "All bridges OFF", ping_all: "Ping all",
+    log_title: "Internal bus log", pause: "Pause", resume: "Resume", clear: "Clear",
+    controller: "CAN controller (ESP32)", state: "State", errors: "Errors TEC / REC",
+    received: "Frames received", sent: "Commands sent / failed",
+    board: "Board", uptime: "Uptime", temperature: "Chip temperature",
+    access_point: "Access point", clients: "Clients", home_ip: "Home network IP",
+    not_connected: "not connected", not_available: "n/a",
+    on: "ON", off: "off", mirror: "mirror", forwarded: "forwarded",
+    answer: "reply", never_answered: "no reply yet — press “Ping”",
+    just_now: "just now", seconds_ago: "s ago", minutes_ago: "min ago", day: "d ",
+    bridge_both: "Bridge (both directions)", bridge_on: "Bridge ON", bridge_off: "Bridge OFF",
+    directions: "Per direction", mirror_label: "Mirror traffic to the internal bus",
+    mirror_a: "Mirror A", mirror_b: "Mirror B", mirror_off: "Mirror OFF", ping: "Ping",
+    channel_a: "channel A", channel_b: "channel B",
+    op_started: "started", op_bridge: "bridge", op_mirror: "mirror", op_ping: "ping",
+    res_ok: "OK", res_unknown: "unknown command", res_bad: "bad argument", res_other: "error",
+    mirror_frames: "Mirror frames received", other: "other",
+    gvret_connected: "connected", gvret_waiting: "waiting for a client",
+    gvret_sent: "sent", gvret_dropped: "dropped",
+    gvret_on: "GVRET: streaming", gvret_off: "GVRET: send to SavvyCAN",
+    gvret_no_client: "no SavvyCAN connected", gvret_paused: "stream off",
+    usbip_waiting: "not attached (usbip attach -r 192.168.4.1 -b 1-1)", usbip_attached: "attached",
+    usbip_up: "up", usbip_down: "down", usbip_discarded: "host frames discarded",
+    no_frames: "no frames", to_all: "all", command: "command", mask: "mask",
+    poll: "ping", reply: "reply", channel: "channel", from_extended: " (from 29-bit)",
+    sent_ok: "Sent: ", command_failed: "Command failed", command_lost: "Command did not reach the board: ",
+    no_link: "No connection to the board", requests_in_row: "requests in a row",
+  },
+  uk: {
+    subtitle: "ESP32-S3 · Zephyr · внутрішня шина CAN 1 Мбіт/с",
+    bridges: "Мости", all_on: "Усі мости УВІМК", all_off: "Усі мости ВИМК", ping_all: "Опитати всі",
+    log_title: "Журнал внутрішньої шини", pause: "Пауза", resume: "Продовжити", clear: "Очистити",
+    controller: "Контролер CAN (ESP32)", state: "Стан", errors: "Помилки TEC / REC",
+    received: "Прийнято кадрів", sent: "Команд надіслано / помилок",
+    board: "Плата", uptime: "Час роботи", temperature: "Температура чипа",
+    access_point: "Точка доступу", clients: "Клієнтів", home_ip: "IP у домашній мережі",
+    not_connected: "не підключено", not_available: "н/д",
+    on: "УВІМК", off: "вимк", mirror: "дзеркало", forwarded: "переслано",
+    answer: "відповідь", never_answered: "ще не відповідав — натисни «Опитати»",
+    just_now: "щойно", seconds_ago: "с тому", minutes_ago: "хв тому", day: "д ",
+    bridge_both: "Міст (обидва напрямки)", bridge_on: "Міст УВІМК", bridge_off: "Міст ВИМК",
+    directions: "За напрямками", mirror_label: "Дзеркало трафіку на внутрішню шину",
+    mirror_a: "Дзеркало A", mirror_b: "Дзеркало B", mirror_off: "Дзеркало ВИМК", ping: "Опитати",
+    channel_a: "канал A", channel_b: "канал B",
+    op_started: "запуск", op_bridge: "міст", op_mirror: "дзеркало", op_ping: "опитування",
+    res_ok: "OK", res_unknown: "невідома команда", res_bad: "невірний аргумент", res_other: "помилка",
+    mirror_frames: "Прийнято кадрів дзеркала", other: "інше",
+    gvret_connected: "підключено", gvret_waiting: "очікує клієнта",
+    gvret_sent: "надіслано", gvret_dropped: "втрачено",
+    gvret_on: "GVRET: передача йде", gvret_off: "GVRET: передавати в SavvyCAN",
+    gvret_no_client: "SavvyCAN не підключено", gvret_paused: "передачу вимкнено",
+    usbip_waiting: "не підключено (usbip attach -r 192.168.4.1 -b 1-1)", usbip_attached: "підключено",
+    usbip_up: "увімкнено", usbip_down: "вимкнено", usbip_discarded: "кадрів хоста відкинуто",
+    no_frames: "кадрів немає", to_all: "усім", command: "команда", mask: "маска",
+    poll: "опитування", reply: "відповідь", channel: "канал", from_extended: " (з 29-біт)",
+    sent_ok: "Надіслано: ", command_failed: "Команда не пройшла", command_lost: "Команда не дійшла до плати: ",
+    no_link: "Немає зв'язку з платою", requests_in_row: "запитів поспіль",
+  },
+};
+
+/* first visit: Ukrainian if the phone is set to Ukrainian, otherwise English */
+let language = navigator.language && navigator.language.startsWith("uk") ? "uk" : "en";
+try { language = localStorage.getItem("language") || language; } catch (e) {}
+
+function text(key) { return TEXTS[language][key]; }
+
+let lastCan = null;
+let lastBoard = null;
+
+function setLanguage(newLanguage) {
+  language = newLanguage;
+  try { localStorage.setItem("language", language); } catch (e) {}
+  document.documentElement.lang = language;
+  document.querySelectorAll("[data-text]").forEach(element => {
+    element.textContent = text(element.dataset.text);
+  });
+  document.getElementById("lang_en").className = language === "en" ? "on" : "";
+  document.getElementById("lang_uk").className = language === "uk" ? "on" : "";
+  updatePauseButton();
+  if (lastCan) showCan(lastCan);
+  if (lastBoard) showBoard(lastBoard);
+}
+
+/* ---- one request at a time ----
+ * The board's HTTP server has only a few connection slots. Parallel requests
+ * (and new requests while an old one still hangs) used up the slots and gave
+ * "server error". Every request goes through this queue, so there is never more
+ * than one request in flight, and each request is aborted after 3 s. */
+let queueTail = Promise.resolve();
+
+function request(url, options) {
+  const run = async () => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 3000);
+    try {
+      return await fetch(url, Object.assign({ signal: abort.signal, cache: "no-store" }, options));
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const result = queueTail.then(run, run);
+  queueTail = result.catch(() => {});
+  return result;
+}
+
+function showMessage(message, good) {
+  const element = document.getElementById("msg");
+  element.textContent = message;
+  element.className = message ? (good ? "ok" : "bad") : "";
+}
+
+let lastNodes = [];
+let logPaused = false;
+let pingedOnStart = false;
+let failuresInRow = 0;
+
+function formatUptime(ms) {
+  let s = Math.floor(ms / 1000), d = Math.floor(s / 86400);
+  s %= 86400;
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  s %= 60;
+  return (d ? d + text("day") : "") + [h, m, s].map(v => String(v).padStart(2, "0")).join(":");
+}
+
+function formatAge(ms) {
+  if (ms < 1000) return text("just_now");
+  const s = Math.floor(ms / 1000);
+  return s < 60 ? s + " " + text("seconds_ago") : Math.floor(s / 60) + " " + text("minutes_ago");
+}
+
+function showBoard(st) {
+  lastBoard = st;
+  document.getElementById("board").textContent = st.board;
+  document.getElementById("uptime").textContent = formatUptime(st.uptime_ms);
+  document.getElementById("temp").textContent =
+    st.temp_c === null ? text("not_available") : st.temp_c + " °C";
+  document.getElementById("ap").textContent = st.ap_ssid + " / " + st.ap_ip;
+  document.getElementById("clients").textContent = st.ap_clients;
+  document.getElementById("sta").textContent = st.sta_ip || text("not_connected");
+}
+
+/* bridge mask: bit0 = A->B, bit1 = B->A */
+function bridgeMask(node) { return (node.a2b ? 1 : 0) | (node.b2a ? 2 : 0); }
+
+function toggleDirection(index, bit) {
+  const node = lastNodes[index];
+  send_command_to_nodes("bridge " + node.id + " " + (bridgeMask(node) ^ bit));
+}
+
+function onOff(value) { return value ? text("on") : text("off"); }
+
+function mirrorName(value) {
+  return value === 1 ? text("channel_a") : value === 2 ? text("channel_b") : text("off");
+}
+
+function renderNodes(nodes) {
+  lastNodes = nodes;
+  document.getElementById("nodes").innerHTML = nodes.map((node, index) => {
+    const known = node.seen;
+    const state = known
+      ? "A&rarr;B: <b>" + onOff(node.a2b) + "</b> &middot; B&rarr;A: <b>" + onOff(node.b2a) +
+        "</b> &middot; " + text("mirror") + ": <b>" + mirrorName(node.mirror) + "</b><br>" +
+        text("forwarded") + " A: " + node.forwarded_a + " &middot; B: " + node.forwarded_b + "<br>" +
+        text("answer") + " " + formatAge(node.age_ms) + " (" + opcodeName(node.opcode) + ": " +
+        resultName(node.result) + "), fw " + node.fw
+      : text("never_answered");
+    return '<div class="node">' +
+      '<div class="title"><span class="dot' + (known ? " on" : "") + '"></span>MCU' + node.id + '</div>' +
+      '<div class="muted">' + state + '</div>' +
+      '<div class="label">' + text("bridge_both") + '</div>' +
+      '<button class="go" data-command="bridge ' + node.id + ' 3">' + text("bridge_on") + '</button>' +
+      '<button class="stop" data-command="bridge ' + node.id + ' 0">' + text("bridge_off") + '</button>' +
+      '<div class="label">' + text("directions") + '</div>' +
+      '<button class="' + (node.a2b ? "on" : "") + '" data-action="direction" data-node-index="' + index + '" data-bit="1">A &rarr; B</button>' +
+      '<button class="' + (node.b2a ? "on" : "") + '" data-action="direction" data-node-index="' + index + '" data-bit="2">B &rarr; A</button>' +
+      '<div class="label">' + text("mirror_label") + '</div>' +
+      '<button class="' + (node.mirror === 1 ? "on" : "") + '" data-command="mirror ' + node.id + ' 1">' + text("mirror_a") + '</button>' +
+      '<button class="' + (node.mirror === 2 ? "on" : "") + '" data-command="mirror ' + node.id + ' 2">' + text("mirror_b") + '</button>' +
+      '<button data-command="mirror ' + node.id + ' 0">' + text("mirror_off") + '</button>' +
+      '<button data-command="ping ' + node.id + '">' + text("ping") + '</button>' +
+      '</div>';
+  }).join("");
+}
+
+function opcodeName(code) {
+  return ({ 0: text("op_started"), 1: text("op_bridge"), 2: text("op_mirror"), 3: text("op_ping") })[code]
+         || ("0x" + code.toString(16));
+}
+
+function resultName(code) {
+  return ({ 0: text("res_ok"), 4: text("res_unknown"), 5: text("res_bad") })[code]
+         || (text("res_other") + " " + code);
+}
+
+/* Human-readable meaning of a frame; the ESP32 already sorted it by kind
+ * (command / reply / mirror / other) using multi_canbridge_protocol.h. */
+function describeFrame(frame) {
+  const bytes = frame.data ? frame.data.split(" ").map(b => parseInt(b, 16)) : [];
+  const nodeMask = bytes[1] || 0;
+  const targets = nodeMask === 7 ? text("to_all")
+    : [1, 2, 3].filter(n => nodeMask & (1 << (n - 1))).map(n => "MCU" + n).join("+");
+
+  if (frame.kind === "cmd" && bytes.length >= 2) {
+    const prefix = text("command") + " " + targets + ": " + opcodeName(bytes[0]);
+    if (bytes[0] === 1) return prefix + " " + text("mask") + " " + bytes[2];
+    if (bytes[0] === 2) return prefix + " " + mirrorName(bytes[2]);
+    return prefix;
+  }
+  if (frame.kind === "reply" && bytes.length >= 8) {
+    return text("reply") + " MCU" + frame.node + ": " + opcodeName(bytes[0]) + " " + resultName(bytes[1]) +
+           ", A→B " + onOff(bytes[2] & 1) + ", B→A " + onOff(bytes[2] & 2) +
+           ", " + text("mirror") + " " + mirrorName((bytes[2] >> 2) & 3);
+  }
+  if (frame.kind === "mirror") {
+    const source = frame.node ? "MCU" + frame.node : "?";
+    const channel = frame.ch === 0 ? " A" : frame.ch === 1 ? " B" : "";
+    return text("mirror") + " " + source + channel + (frame.rtr ? " RTR" : "");
+  }
+  return text("other");
+}
+
+/* Frames that arrived in the last 3 seconds are shown in green, so a repeated
+ * command with identical replies is still visible. "Clear" hides everything
+ * received so far; only frames newer than that moment are shown. */
+const NEW_FRAME_HIGHLIGHT_MS = 3000;
+const frameFirstSeen = new Map();   /* frame key -> time the page first saw it */
+let pageStartLogShown = false;
+let clearedBeforeTime = -1;
+
+function escapeHtml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function frameKey(f) { return f.t + "/" + f.id + "/" + (f.tx ? 1 : 0) + "/" + f.data; }
+
+function renderLog(log) {
+  const now = Date.now();
+  const keysNow = new Set();
+  for (const f of log) {
+    const key = frameKey(f);
+    keysNow.add(key);
+    /* frames already in the log when the page opened are not "new" */
+    if (!frameFirstSeen.has(key)) frameFirstSeen.set(key, pageStartLogShown ? now : 0);
+  }
+  for (const key of frameFirstSeen.keys()) if (!keysNow.has(key)) frameFirstSeen.delete(key);
+  pageStartLogShown = true;
+  if (logPaused) return;
+
+  const visible = log.filter(f => f.t > clearedBeforeTime);
+  document.getElementById("frames").innerHTML = visible.length ? visible.map(f => {
+    const line = escapeHtml((f.t / 1000).toFixed(3).padStart(9) + "  " + (f.tx ? "TX" : "RX") + "  " +
+      f.id.padStart(8) + "  [" + f.dlc + "]  " + f.data.padEnd(23) + "  " + describeFrame(f));
+    return now - frameFirstSeen.get(frameKey(f)) < NEW_FRAME_HIGHLIGHT_MS
+      ? '<span class="new_frame">' + line + "</span>" : line;
+  }).join("\n") : escapeHtml(text("no_frames"));
+}
+
+function clearLog() {
+  if (lastCan && lastCan.log.length) clearedBeforeTime = Math.max(...lastCan.log.map(f => f.t));
+  if (lastCan) renderLog(lastCan.log);
+}
+
+function updatePauseButton() {
+  const button = document.getElementById("pause");
+  button.textContent = logPaused ? text("resume") : text("pause");
+  button.className = logPaused ? "on" : "";
+}
+
+/* GVRET button at the top: streaming on/off; the label also tells whether
+ * SavvyCAN is connected at all */
+function showGvretButton(can) {
+  const button = document.getElementById("gvret_button");
+  button.textContent = can.gvret_streaming ? text("gvret_on") : text("gvret_off");
+  button.className = can.gvret_streaming ? "streaming" : "";
+  button.title = can.gvret_client ? "" : text("gvret_no_client");
+}
+
+async function toggleGvret() {
+  try {
+    await request("/api/gvret", { method: "POST", body: "toggle" });
+  } catch (e) {
+    showMessage(text("command_lost") + "GVRET");
+  }
+  pollCan();
+}
+
+function togglePause() {
+  logPaused = !logPaused;
+  updatePauseButton();
+}
+
+function showCan(can) {
+  lastCan = can;
+  document.getElementById("can_state").textContent = can.state;
+  document.getElementById("can_errors").textContent = can.tec + " / " + can.rec;
+  document.getElementById("can_rx").textContent = can.rx;
+  document.getElementById("can_mirror_rx").textContent = can.mirror_rx;
+  document.getElementById("can_tx").textContent = can.tx + " / " + can.tx_failed;
+  document.getElementById("gvret").textContent = !can.gvret_client ? text("gvret_waiting")
+    : text("gvret_connected") + ", " + (can.gvret_streaming ? "" : text("gvret_paused") + ", ") +
+      text("gvret_sent") + " " + can.gvret_sent + ", " + text("gvret_dropped") + " " + can.gvret_dropped;
+  showGvretButton(can);
+  document.getElementById("usbip").textContent = !can.usbip_attached ? text("usbip_waiting")
+    : text("usbip_attached") + ", " + (can.gs_started
+        ? "can0 " + text("usbip_up") + (can.gs_bitrate ? " " + can.gs_bitrate / 1000 + "k" : "") + " listen-only"
+        : "can0 " + text("usbip_down")) +
+      ", " + text("gvret_sent") + " " + can.gs_to_host + ", " + text("gvret_dropped") + " " + can.gs_dropped +
+      (can.gs_discarded ? ", " + text("usbip_discarded") + " " + can.gs_discarded : "");
+  renderNodes(can.nodes);
+  renderLog(can.log);
+
+  /* nodes no longer report by themselves: ask once when the page opens */
+  if (!pingedOnStart) {
+    pingedOnStart = true;
+    if (!can.nodes.some(node => node.seen)) send_command_to_nodes("ping 0");
+  }
+}
+
+async function pollCan() {
+  try {
+    const response = await request("/api/can");
+    showCan(await response.json());
+    failuresInRow = 0;
+    if (document.getElementById("msg").className === "bad") showMessage("");
+  } catch (e) {
+    failuresInRow++;
+    /* one lost poll over Wi-Fi is normal; complain only if it keeps failing */
+    if (failuresInRow >= 3) {
+      showMessage(text("no_link") + " (" + failuresInRow + " " + text("requests_in_row") + ")");
+    }
+  }
+}
+
+async function pollBoard() {
+  try {
+    const response = await request("/api/status");
+    showBoard(await response.json());
+  } catch (e) {}
+}
+
+async function send_command_to_nodes(commandText) {
+  try {
+    const response = await request("/api/cmd", { method: "POST", body: commandText });
+    const answer = await response.text();
+    if (response.ok) {
+      showMessage(text("sent_ok") + commandText, true);
+    } else {
+      showMessage(text("command_failed") + " (" + commandText + "): " + answer);
+    }
+  } catch (e) {
+    showMessage(text("command_lost") + commandText);
+  }
+  pollCan();      /* the node answers right away; show it */
+}
+
+/* poll loop: waits for each answer before the next request (no pile-up) */
+async function loop() {
+  let tick = 0;
+  for (;;) {
+    await pollCan();
+    if (tick % 5 === 0) await pollBoard();
+    tick++;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+
+/* ---- buttons ----
+ * No onclick="..." attributes: inside them the browser looks names up on the
+ * button itself first (new browsers gave every <button> a "command" property,
+ * which once broke all our buttons). One listener for the whole page reads what
+ * to do from data- attributes instead, and also serves the node buttons that
+ * renderNodes() creates again on every poll.
+ *   data-command="ping 0"        command for the nodes (POST /api/cmd)
+ *   data-action="..."            anything else on the page */
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.command) {
+    send_command_to_nodes(button.dataset.command);
+    return;
+  }
+  switch (button.dataset.action) {
+  case "gvret":     toggleGvret(); break;
+  case "language":  setLanguage(button.dataset.language); break;
+  case "pause":     togglePause(); break;
+  case "clear":     clearLog(); break;
+  case "direction": toggleDirection(Number(button.dataset.nodeIndex), Number(button.dataset.bit)); break;
+  }
+});
+
+setLanguage(language);
+loop();
+</script>
+</body>
+</html>
