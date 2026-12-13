@@ -11,7 +11,7 @@ MULTI CANBRIDGE (`multi_canbridge`) — плата з **трьома незал�
 Прошивка побудована на [Zephyr RTOS](https://zephyrproject.org/). Гарячий шлях моста працює
 безпосередньо на регістрах FDCAN мікроконтролера STM32.
 
-![MULTI CANBRIDGE](docs/board.jpg)
+![MULTI CANBRIDGE](docs/board.webp)
 
 > **Статус: у розробці.** Внутрішня шина, команди та вебсторінка перевірені на залізі.
 > Пересилання моста під навантаженням, GVRET і USB/IP збираються та проходять тести на ПК,
