@@ -2,6 +2,10 @@
 
 [English](README.md) | **Українська**
 
+<img src="doc/img/usbcanfd_lin.webp" alt="Плата USBCANFD LIN" width="600">
+
+<img src="doc/img/two_adapters_test.webp" alt="Два адаптери USBCANFD LIN, на яких проводилися тести" width="350">
+
 Прошивка для адаптера **USBCANFD LIN**: один канал CAN FD і один канал LIN
 на STM32G431CB, побудована на [Zephyr](https://zephyrproject.org) і
 [CANnectivity](https://github.com/CANnectivity/cannectivity).
@@ -140,6 +144,7 @@ LindeApiDriver). Адаптер з'являється як `LindeX_CH0`.
 | `include/lin_usb/` | Протокол lin_usb і API класу |
 | `app/` | Застосунок CANnectivity + LIN-рушій (`app/src/lin.c`) |
 | `doc/*.ldf` | Тестові LDF для двох адаптерів |
+| `doc/img/` | Фото плати |
 
 ## Upstream
 

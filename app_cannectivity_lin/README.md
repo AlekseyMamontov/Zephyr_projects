@@ -2,6 +2,10 @@
 
 **English** | [Українська](README.uk.md)
 
+<img src="doc/img/usbcanfd_lin.webp" alt="USBCANFD LIN board" width="600">
+
+<img src="doc/img/two_adapters_test.webp" alt="Two USBCANFD LIN adapters used for the tests" width="350">
+
 Firmware for the **USBCANFD LIN** adapter: one CAN FD channel and one LIN channel
 on an STM32G431CB, built on [Zephyr](https://zephyrproject.org) and
 [CANnectivity](https://github.com/CANnectivity/cannectivity).
@@ -140,6 +144,7 @@ should be needed. Not tested yet.
 | `include/lin_usb/` | lin_usb protocol and class API |
 | `app/` | CANnectivity application + LIN engine (`app/src/lin.c`) |
 | `doc/*.ldf` | Test LDF files for two adapters |
+| `doc/img/` | Board photos |
 
 ## Upstream
 
