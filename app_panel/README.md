@@ -4,6 +4,9 @@
 
 <img src="boards/canmodule/can_tft_panel/img/tft_panel_white_min.webp" alt="CAN_TFT_panel" width="600">
 
+<img src="boards/canmodule/can_tft_panel/img/TFT_panel_black_min.webp" alt="CAN_TFT_panel" width="600">
+
+
 A CAN-connected operator panel for a machine with two heaters, a pneumatic cylinder and a product counter.
 A 3.5" 8-bit TFT (R61581-class controller) driven directly from GPIO, three keys (UP / OK / DOWN), and an
 STM32F072CB running Zephyr. The panel shows live temperatures from remote thermocouple modules, runs the
