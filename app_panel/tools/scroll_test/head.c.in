@@ -1,0 +1,45 @@
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#define TFT_W 320
+#define TFT_H 480
+#define BLANK 0xFFFF
+#define CELL(sym) (0x0100 + (sym))
+
+/* ---------- controller model from the R61581 / ILI9488 datasheet ---------- */
+static uint16_t gram[TFT_H][TFT_W];
+static struct { uint16_t tfa, vsa, bfa, vsp; } sc = {0, 480, 0, 0};
+static uint16_t cx0,cx1,py0,py1,wx,wy; static uint8_t cmd; static uint16_t par[8]; static int npar;
+static int errors = 0;
+
+struct tft_window;
+void tft_command(uint8_t c){ cmd=c; npar=0; if(c==0x2C){ wx=cx0; wy=py0; } }
+void tft_data16(uint16_t v){
+	par[npar++]=v;
+	if(cmd==0x2A && npar==2){ cx0=par[0]; cx1=par[1]; }
+	if(cmd==0x2B && npar==2){ py0=par[0]; py1=par[1]; }
+	if(cmd==0x33 && npar==3){
+		sc.tfa=par[0]; sc.vsa=par[1]; sc.bfa=par[2];
+		if(sc.tfa+sc.vsa+sc.bfa != 480){ printf("ОШИБКА: TFA+VSA+BFA=%d != 480\n", sc.tfa+sc.vsa+sc.bfa); errors++; }
+	}
+	if(cmd==0x37 && npar==1){
+		sc.vsp=par[0];
+		if(sc.vsp < sc.tfa || sc.vsp >= sc.tfa+sc.vsa){ printf("ОШИБКА: VSP=%d вне области прокрутки\n", sc.vsp); errors++; }
+	}
+}
+static void put_pixel(uint16_t v){ gram[wy][wx]=v; if(++wx>cx1){ wx=cx0; wy++; } }
+void tft_fast_fill_window(uint16_t color,uint32_t size){ for(uint32_t i=0;i<size;i++) put_pixel(color); }
+
+const uint8_t number32pt[2]={0,0}, number20pt[2]={0,0}, console18pt[2]={16,24}, console8pt[2]={8,11};
+typedef int tft_sprite;
+struct TFT_panel; struct CAN_buffer; struct KEY_buffer;
+void tft_sprite_RGB565(struct tft_window* w, const tft_sprite* s){}
+/* a character fills the whole cell with the marker CELL(code) - enough to check addressing */
+#define STRUCT_WIN struct tft_window
+void tft_write_char(STRUCT_WIN *w, uint8_t symvol);
+static inline void tft_put_char(STRUCT_WIN *w, uint8_t symvol){ tft_write_char(w, symvol); }   /* in the model the fast and the normal path draw the same */
+void tft_write_char_alpha(STRUCT_WIN *w, uint8_t symvol, uint8_t a);
+
+/* ---------- code from the project header ---------- */

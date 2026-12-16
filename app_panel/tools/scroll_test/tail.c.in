@@ -1,0 +1,138 @@
+void tft_write_char(struct tft_window *w, uint8_t symvol){
+	uint32_t n=(uint32_t)(cx1-cx0+1)*(py1-py0+1); for(uint32_t i=0;i<n;i++) put_pixel(CELL(symvol));
+}
+void tft_write_char_alpha(struct tft_window *w, uint8_t symvol, uint8_t a){ tft_write_char(w,symvol); }
+
+/* ---------- the visible picture according to the controller description ---------- */
+static uint16_t shown_line(uint16_t r){          /* frame memory line visible on screen line r */
+	if(r < sc.tfa || r >= sc.tfa + sc.vsa) return r;
+	return sc.tfa + ((sc.vsp - sc.tfa) + (r - sc.tfa)) % sc.vsa;
+}
+/* character visible in a cell (text line k, column c) */
+static int shown_char(struct tft_window *w, int k, int c, int fw, int fh){
+	uint16_t r = w->image_y0 + k*fh;
+	uint16_t v = gram[shown_line(r)][w->image_x0 + c*fw];
+	/* the whole cell must be one marker, otherwise the line is torn by the scroll boundary */
+	for(int dy=0; dy<fh; dy++) for(int dx=0; dx<fw; dx+=fw-1)
+		if(gram[shown_line(r+dy)][w->image_x0 + c*fw + dx] != v) return -2;
+	return v==BLANK ? ' ' : (int)(v-0x0100)+0x20;
+}
+
+static char lines_buf[400][64]; static int nlines;
+/* expected picture: a list of screen lines of 20 characters */
+static int expect_rows(char rows[][64], int cols){
+	int n=0;
+	for(int i=0;i<nlines;i++){
+		int len=strlen(lines_buf[i]);
+		if(len==0){ rows[n][0]=0; n++; continue; }
+		for(int o=0;o<len;o+=cols){ int m=len-o<cols?len-o:cols; memcpy(rows[n],lines_buf[i]+o,m); rows[n][m]=0; n++; }
+	}
+	return n;
+}
+
+static int check(struct tft_window *w, int fw, int fh, const char *tag){
+	int cols=(w->image_x1-w->image_x0+1)/fw, rows=(w->image_y1-w->image_y0+1)/fh;
+	static char exp[2000][64]; int n=expect_rows(exp,cols);
+	int first = n-rows, bad=0;       /* text is pressed to the bottom of the window */
+	for(int k=0;k<rows;k++){
+		for(int c=0;c<cols;c++){
+			int ch = shown_char(w,k,c,fw,fh);
+			int want = ' ';
+			if(first+k>=0 && first+k<n && c<(int)strlen(exp[first+k])) want=exp[first+k][c];
+			if(ch!=want){ if(!bad) printf("  %s: строка %d колонка %d: на экране '%c'(%d), ожидалось '%c'\n",tag,k,c,ch>31?ch:'?',ch,want); bad++; }
+		}
+	}
+	return bad;
+}
+
+/* line output through a widget: code_block = fSCROLL_LINE + text, printing only through tft_print_widget */
+struct tft_window* puts_win;
+static uint8_t puts_code[96];
+static struct tft_widget puts_widget;
+static struct tft_widget* const puts_widgets[1] = { &puts_widget };
+static struct tft_screen puts_screen = { .widgets = puts_widgets, .n_widgets = 1 };
+static struct TFT_panel puts_panel = { .screens = &puts_screen };
+static void puts_w(struct tft_window* w, const char* text){
+	size_t n = 0;
+	puts_code[n++] = FUNC; puts_code[n++] = SCROLL_LINE;          /* first the shift, the text is always in the bottom line */
+	memcpy(puts_code+n, text, strlen(text)); n += strlen(text); puts_code[n] = 0;
+	puts_widget.window = w; puts_widget.code_block = puts_code;
+	tft_print_widget(&puts_panel, 0);
+}
+
+static void run(int y0,int y1,int fw,int fh,int nl,int blanks,const char* name){
+	static uint8_t font[2]; font[0]=fw; font[1]=fh;
+	struct tft_window w; memset(&w,0,sizeof(w));
+	w.image_x0=0; w.image_x1=TFT_W-1; w.image_y0=y0; w.image_y1=y1; w.font=font; w.color_background=BLANK;
+	for(int y=0;y<TFT_H;y++) for(int x=0;x<TFT_W;x++) gram[y][x]= y<y0?0xAAAA:(y>y1?0xBBBB:0x1234);
+	memset(&sc,0,sizeof(sc)); sc.vsa=480;
+	nlines=0;
+	tft_scroll_enable(&w);
+	int bad_total=0;
+	for(int i=0;i<nl;i++){
+		char buf[64];
+		int kind = (blanks && i%7==3) ? 0 : (i%5==4 ? 44 : 6+(i%9));   /* empty, long (3 lines), short */
+		if(kind==0) buf[0]=0; else { for(int k=0;k<kind;k++) buf[k]='A'+((i+k)%26); buf[kind]=0; }
+		strcpy(lines_buf[nlines++],buf);
+		puts_w(&w,buf);
+		if(buf[0]!=0 || 1){ /* after an empty line at the bottom the shift is lazy: compare only if the next print would happen */ }
+		int ends_blank = (buf[0]==0);
+		if(!ends_blank) bad_total += check(&w,fw,fh,name);
+		/* fixed areas are untouched */
+		for(int y=0;y<TFT_H;y++){ if(y<y0 && shown_line(y)!=y){printf("  %s: верхняя область сдвинулась\n",name);bad_total++;break;} }
+		for(int x=0;x<TFT_W && 1;x+=97){ if(y0>0 && gram[y0-1][x]!=0xAAAA){printf("  %s: верхняя область испорчена\n",name);bad_total++;break;} if(y1<TFT_H-1 && gram[y1+1][x]!=0xBBBB){printf("  %s: нижняя область испорчена\n",name);bad_total++;break;} }
+	}
+	/* switching off restores the normal mode */
+	tft_scroll_disable(&w);
+	if(sc.tfa!=0||sc.vsa!=480||sc.bfa!=0||sc.vsp!=0){ printf("  %s: disable не вернул 0/480/0\n",name); bad_total++; }
+	printf("%-48s строк: %3d, расхождений: %d\n",name,nl,bad_total);
+	errors+=bad_total;
+}
+
+
+/* ---------- frame log: widget_print_view_can (through tft_print_widget) against an independent line formation through snprintf ---------- */
+static void run_log(int y0,int y1,int fw,int fh,int nframes,const char* name){
+	static uint8_t font[2]; font[0]=fw; font[1]=fh;
+	struct tft_window w; memset(&w,0,sizeof(w));
+	w.image_x0=0; w.image_x1=TFT_W-1; w.image_y0=y0; w.image_y1=y1; w.font=font; w.color_background=BLANK;
+	for(int y=0;y<TFT_H;y++) for(int x=0;x<TFT_W;x++) gram[y][x]= y<y0?0xAAAA:(y>y1?0xBBBB:0x1234);
+	memset(&sc,0,sizeof(sc)); sc.vsa=480; nlines=0;
+	tft_scroll_enable(&w);
+	static struct w_view_can_frame lf; static uint8_t line_mem[VIEW_CAN_LINE_SIZE + 16]; uint8_t* line = line_mem;
+	static struct tft_widget wl; static struct tft_widget* wls[1]; static struct tft_screen sc2; static struct TFT_panel pn;
+	memset(&lf,0,sizeof(lf)); { uint8_t init[]={ VIEW_CAN_LINE_INIT }; memset(line_mem,0,sizeof(line_mem)); memcpy(line,init,sizeof(init)); memset(line_mem+VIEW_CAN_LINE_SIZE,0xA5,16); }
+	wl.window=&w; wl.code_block=line; wls[0]=&wl; sc2.widgets=wls; sc2.n_widgets=1; pn.screens=&sc2;
+	lf.text=line; lf.panel=&pn; lf.num_widget=0;
+	int cols=TFT_W/fw, bad_total=0;
+	uint32_t ids[]={0x100,0x283,0x7FF,0x000,0x1FFFFFFF,0x0A5,0x02B,0x7FF,0x000};
+	uint8_t  exts[]={0,0,0,0,1,0,1,1,1};   /* extended with ID <= 0x7FF also 8 digits */
+	for(int i=0;i<nframes;i++){
+		uint32_t id=ids[i%9]; uint8_t ext=exts[i%9]; uint8_t dlc=(i/6)%9;   /* all lengths 0..8, including the boundary 7 and 8 */ uint8_t d[8]; for(int k=0;k<8;k++) d[k]=(uint8_t)(i*17+k*29);
+		char l1[80]; int n=0; (void)n;
+		int nd = (ext||id>0x7FF) ? 8 : 3;
+		int spaced = dlc && cols >= nd + 7 + 3*dlc;
+		n = snprintf(l1,sizeof(l1),"ID:%0*X D:%d",nd,(unsigned)id,dlc);
+		for(int k=0;k<dlc;k++){ n += snprintf(l1+n,sizeof(l1)-n,spaced?" %02X":"%02X",d[k]); }
+		strcpy(lines_buf[nlines++],l1);
+		lf.id=id; lf.ext=ext; lf.dlc=dlc; memcpy(lf.data,d,8); widget_print_view_can(&lf);
+		for(int g=0;g<16;g++) if(line_mem[VIEW_CAN_LINE_SIZE+g]!=0xA5){ printf("  %s: запись за границу буфера (кадр %d)\n",name,i); bad_total++; break; }
+		bad_total += check(&w,fw,fh,name);
+	}
+	tft_scroll_disable(&w);
+	printf("%-48s кадров: %3d, расхождений: %d\n",name,nframes,bad_total);
+	errors+=bad_total;
+}
+
+int main(void){
+	run(40,439,16,24,70,0,"A: y 40..439, шрифт 16x24, TFA=40, BFA=56");
+	run(40,439,16,24,70,0,"A + длинные строки (перенос по ширине)");
+	run(0,479,16,16,90,0,"B: весь экран, 16x16 (VSA=480, TFA=BFA=0)");
+	run(100,300,16,24,60,0,"C: окно 201 строка не кратно высоте 24");
+	run(0,479,16,24,80,0,"D: весь экран, 16x24, остаток 0 строк кадра");
+	run(24,455,8,11,120,0,"E: экран просмотра кадров, 8x11, y 24..455 (39 строк, остаток 3)");
+	run_log(40,439,16,24,81,"Журнал: console18pt 16x24 (20 колонок, слитно)");
+	run_log(40,439,8,11,81,"Журнал: console8pt 8x11 (40 колонок, с пробелами)");
+	run_log(24,455,8,11,81,"Журнал: реальное окно экрана просмотра (y 24..455, 8x11)");
+	printf("%s\n", errors? "ТЕСТ НЕ ПРОЙДЕН":"ТЕСТ ПРОЙДЕН");
+	return errors?1:0;
+}
