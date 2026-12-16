@@ -2,8 +2,6 @@
 
 **English** | [Українська](README.uk.md)
 
-<img src="doc/img/usbcanfd_lin.webp" alt="USBCANFD LIN board" width="600">
-
 <img src="doc/img/two_adapters_test.webp" alt="Two USBCANFD LIN adapters used for the tests" width="350">
 
 Firmware for the **USBCANFD LIN** adapter: one CAN FD channel and one LIN channel
