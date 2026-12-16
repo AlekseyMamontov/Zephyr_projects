@@ -189,6 +189,13 @@ Protocol reference for lin_usb: the CANgaroo firmware
 [STM32G4_TinyUSB_CanLinAio](https://github.com/Schildkroet/CANgaroo/tree/master/firmware/STM32G4_TinyUSB_CanLinAio)
 and [docs/usb_interfaces.md](https://github.com/Schildkroet/CANgaroo/blob/master/docs/usb_interfaces.md).
 
+## Acknowledgements
+
+Many thanks to [Schildkroet](https://github.com/Schildkroet) for keeping
+[CANgaroo](https://github.com/Schildkroet/CANgaroo) alive and moving it forward: the
+LindeApiDriver, the lin_usb protocol and its reference firmware made the LIN side of this
+project possible.
+
 ## License
 
 Apache-2.0 (`LICENSE`), except:

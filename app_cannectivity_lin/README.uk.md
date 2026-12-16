@@ -189,6 +189,12 @@ LindeApiDriver). Адаптер з'являється як `LindeX_CH0`.
 [STM32G4_TinyUSB_CanLinAio](https://github.com/Schildkroet/CANgaroo/tree/master/firmware/STM32G4_TinyUSB_CanLinAio)
 і [docs/usb_interfaces.md](https://github.com/Schildkroet/CANgaroo/blob/master/docs/usb_interfaces.md).
 
+## Подяки
+
+Щира подяка [Schildkroet](https://github.com/Schildkroet) за те, що підтримує
+[CANgaroo](https://github.com/Schildkroet/CANgaroo) і розвиває його далі: LindeApiDriver,
+протокол lin_usb і його еталонна прошивка зробили можливою LIN-частину цього проєкту.
+
 ## Ліцензія
 
 Apache-2.0 (`LICENSE`), крім:
