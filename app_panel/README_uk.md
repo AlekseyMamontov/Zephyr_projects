@@ -6,7 +6,7 @@
 
 <img src="boards/canmodule/can_tft_panel/img/tft_panel_white_min.webp" alt="CAN_TFT_panel" width="600">
 
-<img src="boards/canmodule/can_tft_panel/imgTFT_panel_black_min.webp" alt="CAN_TFT_panel" width="600">
+<img src="boards/canmodule/can_tft_panel/img/TFT_panel_black_min.webp" alt="CAN_TFT_panel" width="600">
 
 Операторська панель із підключенням по CAN для верстата з двома нагрівачами, пневмоциліндром і лічильником виробів.
 3,5" 8-бітний TFT (контролер класу R61581), керований напряму з GPIO, три кнопки (UP / OK / DOWN) і
