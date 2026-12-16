@@ -1,0 +1,39 @@
+# Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# West manifest for app_cannectivity_lin inside the Zephyr_projects repository.
+# Zephyr and CANnectivity are taken from the author's forks:
+#
+#   west init -m https://github.com/AlekseyMamontov/Zephyr_projects \
+#     --mf app_cannectivity_lin/west.yml lin-ws
+#   cd lin-ws
+#   west update
+#   west build -p -b usbcanfd_lin Zephyr_projects/app_cannectivity_lin/app -- \
+#     -DZEPHYR_EXTRA_MODULES=$PWD/Zephyr_projects/app_cannectivity_lin
+
+manifest:
+  self:
+    path: Zephyr_projects
+
+  remotes:
+    - name: fork
+      url-base: https://github.com/AlekseyMamontov
+
+  projects:
+    # Fork of https://github.com/zephyrproject-rtos/zephyr
+    - name: zephyr
+      remote: fork
+      repo-path: Zephyr
+      revision: main
+      clone-depth: 1
+      import:
+        name-allowlist:
+          - cmsis_6
+          - hal_stm32
+
+    # Fork of https://github.com/CANnectivity/cannectivity with the gs_usb
+    # TX lockup fix (CANnectivity issue #217), not merged upstream yet
+    - name: cannectivity
+      remote: fork
+      revision: gs-usb-tx-queue
+      path: cannectivity

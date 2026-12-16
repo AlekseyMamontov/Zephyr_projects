@@ -1,0 +1,57 @@
+/* Test with two USBCANFD LIN adapters.
+ * Adapter A: Master (this LDF, Node Mode = Master, Schedule = Normal)
+ * Adapter B: Listen Only -> sees 0x10 (master data) and 0x20 (no response)
+ *            or Slave, node Slave1 -> answers 0x20, the master receives the data
+ */
+
+LIN_description_file;
+LIN_protocol_version = "2.1";
+LIN_language_version = "2.1";
+LIN_speed = 19.2 kbps;
+
+Nodes {
+  Master: Master, 5 ms, 0.1 ms;
+  Slaves: Slave1;
+}
+
+Signals {
+  MasterCmd_0: 8, 0x00, Master, Slave1;
+  MasterCmd_1: 8, 0x00, Master, Slave1;
+  SlaveStatus_0: 8, 0xA5, Slave1, Master;
+  SlaveStatus_1: 8, 0x5A, Slave1, Master;
+}
+
+Frames {
+  MasterCmd: 0x10, Master, 2 {
+    MasterCmd_0, 0;
+    MasterCmd_1, 8;
+  }
+  SlaveStatus: 0x20, Slave1, 2 {
+    SlaveStatus_0, 0;
+    SlaveStatus_1, 8;
+  }
+}
+
+Node_attributes {
+  Slave1 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x01;
+    initial_NAD = 0x01;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      MasterCmd;
+      SlaveStatus;
+    }
+  }
+}
+
+Schedule_tables {
+  Normal {
+    MasterCmd delay 50 ms;
+    SlaveStatus delay 50 ms;
+  }
+}

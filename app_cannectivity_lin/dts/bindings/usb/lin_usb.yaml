@@ -1,0 +1,24 @@
+# Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  lin_usb USB class instance (CANgaroo LindeApiDriver LIN protocol).
+
+  Example:
+    lin_usb0: lin_usb0 {
+      compatible = "lin_usb";
+      label = "LIN";
+      lin-controllers = <&lin1>;
+    };
+
+compatible: "lin_usb"
+
+include: base.yaml
+
+properties:
+  lin-controllers:
+    type: phandles
+    description: |
+      LIN controllers, one per channel (channel index = position in the list).
+      The number of entries sets the channel count reported to the host
+      (1 if the property is absent).

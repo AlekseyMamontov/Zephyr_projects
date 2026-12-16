@@ -1,0 +1,163 @@
+# app_cannectivity_lin: CANnectivity + LIN
+
+[English](README.md) | **Українська**
+
+Прошивка для адаптера **USBCANFD LIN**: один канал CAN FD і один канал LIN
+на STM32G431CB, побудована на [Zephyr](https://zephyrproject.org) і
+[CANnectivity](https://github.com/CANnectivity/cannectivity).
+
+- **CAN FD** працює як стандартний пристрій gs_usb: Linux SocketCAN (`can0`), candle_api,
+  CANgaroo та будь-які інші програми для gs_usb.
+- **LIN** — другий USB-інтерфейс з протоколом lin_usb від
+  [CANgaroo](https://github.com/Schildkroet/CANgaroo) (LindeApiDriver): commander
+  (master) з таблицями розкладу, responder (slave), монітор шини, sleep і wakeup.
+- LIN-контролер — драйвер Zephyr LIN API для USART STM32 (`st,stm32-lin`),
+  запропонований до upstream Zephyr (див. [Upstream](#upstream)).
+
+```
+Складений USB-пристрій, VID:PID 1d50:606f
+ ├─ IF0  gs_usb   (vendor, protocol 0xFF)  CAN FD   -> Linux gs_usb / candle_api
+ ├─ IF1  lin_usb  (vendor, protocol 0x01)  LIN      -> CANgaroo LindeApiDriver
+ └─      DFU runtime (з CANnectivity)
+```
+
+## Апаратна частина
+
+| Функція | Пін |
+| --- | --- |
+| CAN RX / BOOT0, CAN TX | PB8, PB9 |
+| Термінатор CAN (120 Ом) | PB5 |
+| LIN TX, LIN RX (USART1, TJA1021) | PB6, PB7 |
+| Підтяжка commander LIN (1 кОм) | PB4 |
+| Світлодіоди CAN RX / TX, LIN RX / TX | PA6, PA5, PA3, PA4 |
+| USB | PA11, PA12 |
+
+LIN-трансивер завжди в нормальному режимі, його VBAT (12 В) береться з роз'єму LIN.
+Без 12 В кадри LIN повідомляються з помилками.
+
+## Збирання
+
+Потрібно: [Zephyr SDK](https://docs.zephyrproject.org/latest/develop/toolchains/zephyr_sdk.html)
+1.0.1 або новіший, Python 3.12 або новіший, `west`
+(див. [Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html) Zephyr).
+
+### Новий робочий простір
+
+Проєкт лежить у репозиторії [Zephyr_projects](https://github.com/AlekseyMamontov/Zephyr_projects)
+і підключається як додатковий модуль Zephyr. Його `west.yml` створює робочий простір з форків
+автора:
+
+- Zephyr: [AlekseyMamontov/Zephyr](https://github.com/AlekseyMamontov/Zephyr), гілка `main`;
+- CANnectivity: [AlekseyMamontov/cannectivity](https://github.com/AlekseyMamontov/cannectivity),
+  гілка `gs-usb-tx-queue` (виправлення блокування TX у gs_usb, CANnectivity issue #217, ще не
+  влите в основний репозиторій).
+
+```bash
+west init -m https://github.com/AlekseyMamontov/Zephyr_projects \
+  --mf app_cannectivity_lin/west.yml lin-ws
+cd lin-ws
+west update
+west build -p -b usbcanfd_lin Zephyr_projects/app_cannectivity_lin/app -- \
+  -DZEPHYR_EXTRA_MODULES=$PWD/Zephyr_projects/app_cannectivity_lin
+```
+
+### Наявний робочий простір Zephyr
+
+Якщо у вашому робочому просторі вже є Zephyr і модуль CANnectivity (`west list cannectivity`),
+склонуйте в нього `Zephyr_projects` і збирайте так само:
+
+```bash
+west build -p -b usbcanfd_lin Zephyr_projects/app_cannectivity_lin/app -- \
+  -DZEPHYR_EXTRA_MODULES=$PWD/Zephyr_projects/app_cannectivity_lin
+```
+
+Перевірено з Zephyr `1b3f4f14ad20` (4.5.99) і Zephyr SDK 1.0.1.
+
+Збирайте без `--sysbuild`: файли `app/sysbuild*` призначені для MCUboot і поки не використовуються.
+
+Це попередження CMake очікуване й нешкідливе:
+`No SOURCES given to Zephyr library: drivers__lin` (драйвер LIN збирається в цьому модулі).
+
+## Прошивання
+
+- **ST-LINK:** `west flash` (OpenOCD).
+- **USB DFU:** вхід у ROM-завантажувач через біт опцій `nSWBOOT0`, як описано для
+  [USBCANFD SOLO](https://docs.zephyrproject.org/latest/boards/canmodule/usbcanfd_solo/doc/index.html),
+  далі прошивка через `dfu-util`.
+
+## Хост
+
+### Linux
+
+CAN FD: драйвер ядра `gs_usb` підключається сам, канал з'являється як `canX`:
+
+```bash
+sudo ip link set can0 up type can bitrate 500000 dbitrate 2000000 fd on
+```
+
+LIN: CANgaroo працює з LIN-інтерфейсом через libusb. Встановіть правило udev, щоб не
+потрібен був root:
+
+```bash
+sudo cp 99-usbcanfd-lin.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+```
+
+### CANgaroo
+
+Зберіть [CANgaroo](https://github.com/Schildkroet/CANgaroo) з вихідних кодів (версію з
+LindeApiDriver). Адаптер з'являється як `LindeX_CH0`.
+
+- **Setup Interface:** режим LIN Master (з LDF), Slave або Listen only.
+- **Window → LIN Control:** кнопки Sleep і Wakeup для кожного каналу LIN.
+  У режимі Listen only адаптер ніколи не відповідає на заголовки й не надсилає
+  кадри; єдиний виняток — кнопка Wakeup, вона надсилає імпульс пробудження,
+  щоб розбудити шину, що спить.
+- **Generator View:** *Add Manual* з LIN ID (hex) і DLC, потім *Send* — змінює дані
+  publisher-кадру, поки працює розклад.
+
+Тестові LDF для двох адаптерів у `doc/`:
+
+- `test_two_adapters.ldf`: базова перевірка, Master + Slave або Master + Listen only.
+- `test_master_empty_slot.ldf`: Master + Slave, слоти без відповіді не мають затримувати
+  наступний кадр.
+- `test_monitor_lengths.ldf`: Master + Listen only, відповіді довжиною від 1 до 8 байт.
+
+### Windows
+
+Пристрій оголошує WinUSB через дескриптори MS OS 2.0, тож встановлювати драйвер
+не має бути потрібно. Ще не перевірено.
+
+## Структура проєкту
+
+| Шлях | Вміст |
+| --- | --- |
+| `zephyr/module.yml`, `Kconfig`, `CMakeLists.txt` | Модуль Zephyr (board root, DTS root) |
+| `boards/canmodule/usbcanfd_lin/` | Опис плати |
+| `drivers/lin/st/` | Драйвер LIN для USART STM32 (Zephyr LIN API) |
+| `dts/bindings/` | Binding'и `st,stm32-lin` і `lin_usb` |
+| `subsys/usb/device_next/class/lin_usb.c` | USB-клас lin_usb |
+| `include/lin_usb/` | Протокол lin_usb і API класу |
+| `app/` | Застосунок CANnectivity + LIN-рушій (`app/src/lin.c`) |
+| `doc/*.ldf` | Тестові LDF для двох адаптерів |
+
+## Upstream
+
+Плату й драйвер LIN запропоновано до Zephyr:
+[#128425](https://github.com/zephyrproject-rtos/zephyr/pull/128425) (плата `usbcanfd_lin`) і
+[#128426](https://github.com/zephyrproject-rtos/zephyr/pull/128426) (драйвер LIN для STM32 USART,
+`st,stm32-lin`). Після того як їх приймуть, копії в цьому модулі буде прибрано.
+
+Довідка щодо протоколу lin_usb: прошивка CANgaroo
+[STM32G4_TinyUSB_CanLinAio](https://github.com/Schildkroet/CANgaroo/tree/master/firmware/STM32G4_TinyUSB_CanLinAio)
+і [docs/usb_interfaces.md](https://github.com/Schildkroet/CANgaroo/blob/master/docs/usb_interfaces.md).
+
+## Ліцензія
+
+Apache-2.0 (`LICENSE`), крім:
+
+- `include/lin_usb/lin_usb_protocol.h`: MIT, Copyright (c) 2026 Schildkroet, скопійовано без змін
+  з прошивки CANgaroo (`LICENSES/MIT.txt`). `lin_usb.c` — порт `lin_usb.c` тієї ж прошивки
+  під ліцензією MIT.
+- `app/` базується на застосунку CANnectivity, Apache-2.0,
+  Copyright (c) 2024-2026 Henrik Brix Andersen.

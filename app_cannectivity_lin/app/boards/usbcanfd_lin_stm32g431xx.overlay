@@ -1,0 +1,42 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include "../app.overlay"
+
+/ {
+	cannectivity: cannectivity {
+		compatible = "cannectivity";
+		timestamp-counter = <&counters2>;
+
+		channel0 {
+			compatible = "cannectivity-channel";
+			can-controller = <&fdcan1>;
+			activity-leds = <&led_rx &led_tx>;
+			/* CAN_TERM, active-high: solid state relay switches the 120 Ohm termination */
+			termination-gpios = <&gpiob 5 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	/* Second USB interface (0xFF/0xFF/0x01) for the CANgaroo LindeApiDriver */
+	lin_usb0: lin_usb0 {
+		compatible = "lin_usb";
+		label = "LIN";
+		lin-controllers = <&lin1>;
+	};
+
+	zephyr,user {
+		/* PB4: 1 kOhm LIN commander pull-up, on in master mode */
+		lin-commander-gpios = <&gpiob 4 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&timers2 {
+	st,prescaler = <159>;
+	counters2: counter {
+		status = "okay";
+	};
+};

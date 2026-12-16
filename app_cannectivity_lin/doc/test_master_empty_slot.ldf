@@ -1,0 +1,123 @@
+/* Master test: empty slots must not delay the next frame.
+ * Adapter A: Master (this LDF, Node Mode = Master, Schedule = Normal)
+ * Adapter B: Slave, node Slave1 -> answers 0x20 (2 bytes) and 0x21 (8 bytes)
+ *
+ * Slave2 does not exist: 0x30 and 0x31 get no response and must show
+ * ERROR: NOT RESPONDED on adapter A. All other frames must come every
+ * 50 ms without errors and without gaps.
+ *
+ * Slots are 10 ms: for 8 data bytes TFrame_Max is about 9 ms at 19200 bit/s,
+ * so an empty slot must end inside its own 10 ms.
+ */
+
+LIN_description_file;
+LIN_protocol_version = "2.1";
+LIN_language_version = "2.1";
+LIN_speed = 19.2 kbps;
+
+Nodes {
+  Master: Master, 5 ms, 0.1 ms;
+  Slaves: Slave1, Slave2;
+}
+
+Signals {
+  MasterCmd_0: 8, 0x11, Master, Slave1;
+  MasterCmd_1: 8, 0x22, Master, Slave1;
+  SlaveStatus_0: 8, 0xA5, Slave1, Master;
+  SlaveStatus_1: 8, 0x5A, Slave1, Master;
+  SlaveLong_0: 8, 0x01, Slave1, Master;
+  SlaveLong_1: 8, 0x02, Slave1, Master;
+  SlaveLong_2: 8, 0x03, Slave1, Master;
+  SlaveLong_3: 8, 0x04, Slave1, Master;
+  SlaveLong_4: 8, 0x05, Slave1, Master;
+  SlaveLong_5: 8, 0x06, Slave1, Master;
+  SlaveLong_6: 8, 0x07, Slave1, Master;
+  SlaveLong_7: 8, 0x08, Slave1, Master;
+  Missing_0: 8, 0x00, Slave2, Master;
+  Missing_1: 8, 0x00, Slave2, Master;
+  MissingLong_0: 8, 0x00, Slave2, Master;
+  MissingLong_1: 8, 0x00, Slave2, Master;
+  MissingLong_2: 8, 0x00, Slave2, Master;
+  MissingLong_3: 8, 0x00, Slave2, Master;
+  MissingLong_4: 8, 0x00, Slave2, Master;
+  MissingLong_5: 8, 0x00, Slave2, Master;
+  MissingLong_6: 8, 0x00, Slave2, Master;
+  MissingLong_7: 8, 0x00, Slave2, Master;
+}
+
+Frames {
+  MasterCmd: 0x10, Master, 2 {
+    MasterCmd_0, 0;
+    MasterCmd_1, 8;
+  }
+  SlaveStatus: 0x20, Slave1, 2 {
+    SlaveStatus_0, 0;
+    SlaveStatus_1, 8;
+  }
+  SlaveLong: 0x21, Slave1, 8 {
+    SlaveLong_0, 0;
+    SlaveLong_1, 8;
+    SlaveLong_2, 16;
+    SlaveLong_3, 24;
+    SlaveLong_4, 32;
+    SlaveLong_5, 40;
+    SlaveLong_6, 48;
+    SlaveLong_7, 56;
+  }
+  Missing: 0x30, Slave2, 2 {
+    Missing_0, 0;
+    Missing_1, 8;
+  }
+  MissingLong: 0x31, Slave2, 8 {
+    MissingLong_0, 0;
+    MissingLong_1, 8;
+    MissingLong_2, 16;
+    MissingLong_3, 24;
+    MissingLong_4, 32;
+    MissingLong_5, 40;
+    MissingLong_6, 48;
+    MissingLong_7, 56;
+  }
+}
+
+Node_attributes {
+  Slave1 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x01;
+    initial_NAD = 0x01;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      MasterCmd;
+      SlaveStatus;
+      SlaveLong;
+    }
+  }
+  Slave2 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x02;
+    initial_NAD = 0x02;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      Missing;
+      MissingLong;
+    }
+  }
+}
+
+Schedule_tables {
+  Normal {
+    MasterCmd delay 10 ms;
+    Missing delay 10 ms;
+    SlaveStatus delay 10 ms;
+    MissingLong delay 10 ms;
+    SlaveLong delay 10 ms;
+  }
+}

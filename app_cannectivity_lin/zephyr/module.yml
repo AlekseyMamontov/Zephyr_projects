@@ -1,0 +1,7 @@
+name: cannectivity_lin
+build:
+  kconfig: Kconfig
+  cmake: .
+  settings:
+    board_root: .
+    dts_root: .

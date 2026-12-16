@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+config USBD_LIN_USB
+	bool "USB lin_usb class (CANgaroo LIN protocol)"
+	default y
+	depends on DT_HAS_LIN_USB_ENABLED
+	help
+	  Second vendor-specific interface (0xFF/0xFF/0x01) next to gs_usb.
+	  Protocol: include/lin_usb/lin_usb_protocol.h (CANgaroo LindeApiDriver).
+
+if USBD_LIN_USB
+
+config USBD_LIN_USB_MAX_CHANNELS
+	int "Maximum number of LIN channels"
+	default 1
+	range 1 8
+
+config USBD_LIN_USB_SCHEDULE_TABLES
+	int "Schedule tables per channel (reported in DEVICE_CONFIG)"
+	default 4
+	range 1 255
+
+config USBD_LIN_USB_SCHEDULE_ENTRIES
+	int "Slots per schedule table (reported in DEVICE_CONFIG)"
+	default 16
+	range 1 255
+
+config USBD_LIN_USB_IN_QUEUE_SIZE
+	int "Bulk IN queue size (frames)"
+	default 32
+	help
+	  Frames to the host (bus events and set-frame ACKs), 20 bytes each.
+
+config USBD_LIN_USB_POOL_SIZE
+	int "USB buffer pool size"
+	default 4
+	help
+	  Buffers for bulk IN/OUT, 64 bytes each.
+
+config USBD_LIN_USB_SW_VERSION
+	hex "Software version reported to the host (major << 16 | minor << 8 | patch)"
+	default 0x000100
+
+config USBD_LIN_USB_HW_VERSION
+	int "Hardware version reported to the host"
+	default 1
+
+config USBD_LIN_USB_INIT_PRIORITY
+	int "lin_usb class instance init priority"
+	default 90
+	help
+	  Must be higher than CONFIG_LIN_INIT_PRIORITY (80): the lin_usb node
+	  refers to the LIN controllers in lin-controllers.
+
+module = USBD_LIN_USB
+module-str = usbd lin_usb
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # USBD_LIN_USB

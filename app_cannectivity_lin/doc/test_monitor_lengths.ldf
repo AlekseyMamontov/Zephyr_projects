@@ -1,0 +1,189 @@
+/* Monitor test: responses of every length 1..8 bytes.
+ * Adapter A: Master (this LDF, Node Mode = Master)
+ * Adapter B: Listen Only (monitor), the same LDF
+ *
+ * The monitor does not know the frame lengths. It reads up to 8 bytes,
+ * a shorter response ends at the next break or at the timeout and the
+ * checksum is checked by the application.
+ *
+ * Schedule "Fast" (10 ms slots): a short response ends at the next break.
+ * Schedule "Slow" (50 ms slots): a short response ends at the read timeout
+ * (about 11 ms), long before the next break.
+ *
+ * Expected on adapter B, both schedules: every frame 0x11..0x18 with its
+ * length and data, no errors. Init data: high nibble = length, low nibble =
+ * byte number (Len3: 31 32 33), if CANgaroo uses the init values; otherwise
+ * the data set on adapter A. 0x30 (Slave2 does not exist):
+ * ERROR: NOT RESPONDED on both adapters.
+ */
+
+LIN_description_file;
+LIN_protocol_version = "2.1";
+LIN_language_version = "2.1";
+LIN_speed = 19.2 kbps;
+
+Nodes {
+  Master: Master, 5 ms, 0.1 ms;
+  Slaves: Slave1, Slave2;
+}
+
+Signals {
+  Len1_0: 8, 0x11, Master, Slave1;
+  Len2_0: 8, 0x21, Master, Slave1;
+  Len2_1: 8, 0x22, Master, Slave1;
+  Len3_0: 8, 0x31, Master, Slave1;
+  Len3_1: 8, 0x32, Master, Slave1;
+  Len3_2: 8, 0x33, Master, Slave1;
+  Len4_0: 8, 0x41, Master, Slave1;
+  Len4_1: 8, 0x42, Master, Slave1;
+  Len4_2: 8, 0x43, Master, Slave1;
+  Len4_3: 8, 0x44, Master, Slave1;
+  Len5_0: 8, 0x51, Master, Slave1;
+  Len5_1: 8, 0x52, Master, Slave1;
+  Len5_2: 8, 0x53, Master, Slave1;
+  Len5_3: 8, 0x54, Master, Slave1;
+  Len5_4: 8, 0x55, Master, Slave1;
+  Len6_0: 8, 0x61, Master, Slave1;
+  Len6_1: 8, 0x62, Master, Slave1;
+  Len6_2: 8, 0x63, Master, Slave1;
+  Len6_3: 8, 0x64, Master, Slave1;
+  Len6_4: 8, 0x65, Master, Slave1;
+  Len6_5: 8, 0x66, Master, Slave1;
+  Len7_0: 8, 0x71, Master, Slave1;
+  Len7_1: 8, 0x72, Master, Slave1;
+  Len7_2: 8, 0x73, Master, Slave1;
+  Len7_3: 8, 0x74, Master, Slave1;
+  Len7_4: 8, 0x75, Master, Slave1;
+  Len7_5: 8, 0x76, Master, Slave1;
+  Len7_6: 8, 0x77, Master, Slave1;
+  Len8_0: 8, 0x81, Master, Slave1;
+  Len8_1: 8, 0x82, Master, Slave1;
+  Len8_2: 8, 0x83, Master, Slave1;
+  Len8_3: 8, 0x84, Master, Slave1;
+  Len8_4: 8, 0x85, Master, Slave1;
+  Len8_5: 8, 0x86, Master, Slave1;
+  Len8_6: 8, 0x87, Master, Slave1;
+  Len8_7: 8, 0x88, Master, Slave1;
+  Missing_0: 8, 0x00, Slave2, Master;
+  Missing_1: 8, 0x00, Slave2, Master;
+}
+
+Frames {
+  Len1: 0x11, Master, 1 {
+    Len1_0, 0;
+  }
+  Len2: 0x12, Master, 2 {
+    Len2_0, 0;
+    Len2_1, 8;
+  }
+  Len3: 0x13, Master, 3 {
+    Len3_0, 0;
+    Len3_1, 8;
+    Len3_2, 16;
+  }
+  Len4: 0x14, Master, 4 {
+    Len4_0, 0;
+    Len4_1, 8;
+    Len4_2, 16;
+    Len4_3, 24;
+  }
+  Len5: 0x15, Master, 5 {
+    Len5_0, 0;
+    Len5_1, 8;
+    Len5_2, 16;
+    Len5_3, 24;
+    Len5_4, 32;
+  }
+  Len6: 0x16, Master, 6 {
+    Len6_0, 0;
+    Len6_1, 8;
+    Len6_2, 16;
+    Len6_3, 24;
+    Len6_4, 32;
+    Len6_5, 40;
+  }
+  Len7: 0x17, Master, 7 {
+    Len7_0, 0;
+    Len7_1, 8;
+    Len7_2, 16;
+    Len7_3, 24;
+    Len7_4, 32;
+    Len7_5, 40;
+    Len7_6, 48;
+  }
+  Len8: 0x18, Master, 8 {
+    Len8_0, 0;
+    Len8_1, 8;
+    Len8_2, 16;
+    Len8_3, 24;
+    Len8_4, 32;
+    Len8_5, 40;
+    Len8_6, 48;
+    Len8_7, 56;
+  }
+  Missing: 0x30, Slave2, 2 {
+    Missing_0, 0;
+    Missing_1, 8;
+  }
+}
+
+Node_attributes {
+  Slave1 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x01;
+    initial_NAD = 0x01;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      Len1;
+      Len2;
+      Len3;
+      Len4;
+      Len5;
+      Len6;
+      Len7;
+      Len8;
+    }
+  }
+  Slave2 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x02;
+    initial_NAD = 0x02;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      Missing;
+    }
+  }
+}
+
+Schedule_tables {
+  Fast {
+    Len1 delay 10 ms;
+    Len2 delay 10 ms;
+    Len3 delay 10 ms;
+    Len4 delay 10 ms;
+    Len5 delay 10 ms;
+    Len6 delay 10 ms;
+    Len7 delay 10 ms;
+    Len8 delay 10 ms;
+    Missing delay 10 ms;
+  }
+  Slow {
+    Len1 delay 50 ms;
+    Len2 delay 50 ms;
+    Len3 delay 50 ms;
+    Len4 delay 50 ms;
+    Len5 delay 50 ms;
+    Len6 delay 50 ms;
+    Len7 delay 50 ms;
+    Len8 delay 50 ms;
+    Missing delay 50 ms;
+  }
+}

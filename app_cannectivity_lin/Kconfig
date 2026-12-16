@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# lin_usb class (gs_usb comes from the CANnectivity module)
+rsource "subsys/Kconfig"
+
+if LIN
+
+# Same layout as the proposed upstream drivers/lin/st
+rsource "drivers/lin/st/Kconfig.stm32"
+
+endif # LIN

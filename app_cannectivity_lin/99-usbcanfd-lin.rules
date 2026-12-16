@@ -1,0 +1,3 @@
+# USBCANFD LIN (1d50:606f): access to the LIN interface via libusb without root (CANgaroo)
+# sudo cp 99-usbcanfd-lin.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d50", ATTR{idProduct}=="606f", MODE="0666", TAG+="uaccess"
