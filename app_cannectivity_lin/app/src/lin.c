@@ -194,7 +194,9 @@ static uint8_t lin_checksum(uint8_t pid, const uint8_t *data, uint8_t len, bool 
 }
 
 /* ------------------------------------------------------------------------- */
-/* LIN activity LEDs (optional: led_lin_rx / led_lin_tx in the board DTS)     */
+/* LIN activity LEDs (optional, in the board DTS or overlay):                 */
+/*   led_lin_rx + led_lin_tx : separate RX and TX LEDs                        */
+/*   led_lin                 : one LED for both directions                    */
 
 #define LIN_LED_ON_MS   30U
 #define LIN_LED_BOOT_MS 600U
@@ -211,7 +213,23 @@ static const struct led_dt_spec lin_leds[] = {
 	[LIN_LED_RX] = LED_DT_SPEC_GET(DT_NODELABEL(led_lin_rx)),
 	[LIN_LED_TX] = LED_DT_SPEC_GET(DT_NODELABEL(led_lin_tx)),
 };
+#elif DT_NODE_EXISTS(DT_NODELABEL(led_lin))
+#define LIN_HAS_LEDS 1
 
+/* One LED: RX and TX flash the same LED */
+enum {
+	LIN_LED_RX = 0,
+	LIN_LED_TX = 0,
+};
+
+static const struct led_dt_spec lin_leds[] = {
+	LED_DT_SPEC_GET(DT_NODELABEL(led_lin)),
+};
+#else
+#define LIN_HAS_LEDS 0
+#endif
+
+#if LIN_HAS_LEDS
 static struct k_timer lin_led_timers[ARRAY_SIZE(lin_leds)];
 
 static void lin_led_off(struct k_timer *timer)
@@ -241,7 +259,7 @@ static int lin_leds_init(void)
 		k_timer_init(&lin_led_timers[i], lin_led_off, NULL);
 		k_timer_user_data_set(&lin_led_timers[i], (void *)&lin_leds[i]);
 
-		/* Both LEDs on at power-up, together with the CAN boot animation */
+		/* LIN LEDs on at power-up, together with the CAN boot animation */
 		(void)led_on_dt(&lin_leds[i]);
 		k_timer_start(&lin_led_timers[i], K_MSEC(LIN_LED_BOOT_MS), K_NO_WAIT);
 	}
@@ -249,8 +267,6 @@ static int lin_leds_init(void)
 	return 0;
 }
 #else
-#define LIN_HAS_LEDS 0
-
 static inline void lin_led_activity(bool tx)
 {
 	ARG_UNUSED(tx);

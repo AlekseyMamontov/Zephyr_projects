@@ -7,6 +7,8 @@
 Прошивка для адаптера **USBCANFD LIN**: один канал CAN FD і один канал LIN
 на STM32G431CB, побудована на [Zephyr](https://zephyrproject.org) і
 [CANnectivity](https://github.com/CANnectivity/cannectivity).
+Та сама прошивка збирається і для плати **CANBRIDGE G473** (три канали CAN FD і один
+канал LIN, див. [CANBRIDGE G473](#canbridge-g473)).
 
 - **CAN FD** працює як стандартний пристрій gs_usb: Linux SocketCAN (`can0`), candle_api,
   CANgaroo та будь-які інші програми для gs_usb.
@@ -37,6 +39,29 @@
 LIN-трансивер завжди в нормальному режимі, його VBAT (12 В) береться з роз'єму LIN.
 Без 12 В кадри LIN повідомляються з помилками.
 
+### CANBRIDGE G473
+
+Плата [`canbridge_g473`](https://docs.zephyrproject.org/latest/boards/canmodule/canbridge_g473/doc/index.html)
+(STM32G473CB) вже є в Zephyr; LIN додається overlay-файлом застосунку
+`app/boards/canbridge_g473_stm32g473xx.overlay`.
+
+| Функція | Пін |
+| --- | --- |
+| CAN1, CAN2, CAN3 | канали gs_usb 0, 1, 2 (`canX`, `canX+1`, `canX+2`) |
+| LIN TX, LIN RX (USART3, TJA1021) | PB10, PB11 |
+| TJA1021 SLP_N | PB2 |
+| Світлодіод STATUS (активність LIN, RX і TX) | PA5 |
+
+- SLP_N керує драйвер `lin-transceiver-gpio`: низький рівень після ввімкнення, високий
+  після *Start* у CANgaroo, знову низький після *Stop*.
+- Підтяжка commander LIN (INH -> діод -> 1 кОм, C = 1 нФ) встановлюється паянням. Без неї
+  плата працює як responder або монітор шини.
+- LIN-трансивер встановлено не на всіх платах; без нього кадри LIN повідомляються з
+  помилками, на CAN це не впливає.
+
+Перевірено з трьома LIN-адаптерами: CANBRIDGE G473 як монітор шини (довжина кадрів від 1 до 8)
+і як responder, два адаптери USBCANFD LIN як commander і responder.
+
 ## Збирання
 
 Потрібно: [Zephyr SDK](https://docs.zephyrproject.org/latest/develop/toolchains/zephyr_sdk.html)
@@ -60,6 +85,13 @@ west init -m https://github.com/AlekseyMamontov/Zephyr_projects \
 cd lin-ws
 west update
 west build -p -b usbcanfd_lin Zephyr_projects/app_cannectivity_lin/app -- \
+  -DZEPHYR_EXTRA_MODULES=$PWD/Zephyr_projects/app_cannectivity_lin
+```
+
+Для плати CANBRIDGE G473 — `-b canbridge_g473`:
+
+```bash
+west build -p -b canbridge_g473 Zephyr_projects/app_cannectivity_lin/app -- \
   -DZEPHYR_EXTRA_MODULES=$PWD/Zephyr_projects/app_cannectivity_lin
 ```
 
@@ -135,12 +167,13 @@ LindeApiDriver). Адаптер з'являється як `LindeX_CH0`.
 | Шлях | Вміст |
 | --- | --- |
 | `zephyr/module.yml`, `Kconfig`, `CMakeLists.txt` | Модуль Zephyr (board root, DTS root) |
-| `boards/canmodule/usbcanfd_lin/` | Опис плати |
+| `boards/canmodule/usbcanfd_lin/` | Опис плати (USBCANFD LIN) |
 | `drivers/lin/st/` | Драйвер LIN для USART STM32 (Zephyr LIN API) |
 | `dts/bindings/` | Binding'и `st,stm32-lin` і `lin_usb` |
 | `subsys/usb/device_next/class/lin_usb.c` | USB-клас lin_usb |
 | `include/lin_usb/` | Протокол lin_usb і API класу |
 | `app/` | Застосунок CANnectivity + LIN-рушій (`app/src/lin.c`) |
+| `app/boards/` | Overlay для плат: `usbcanfd_lin`, `canbridge_g473` |
 | `doc/*.ldf` | Тестові LDF для двох адаптерів |
 | `doc/img/` | Фото плати |
 
@@ -149,7 +182,8 @@ LindeApiDriver). Адаптер з'являється як `LindeX_CH0`.
 Плату й драйвер LIN запропоновано до Zephyr:
 [#128425](https://github.com/zephyrproject-rtos/zephyr/pull/128425) (плата `usbcanfd_lin`) і
 [#128426](https://github.com/zephyrproject-rtos/zephyr/pull/128426) (драйвер LIN для STM32 USART,
-`st,stm32-lin`). Після того як їх приймуть, копії в цьому модулі буде прибрано.
+`st,stm32-lin`). Після того як їх приймуть, копії в цьому модулі буде прибрано, зокрема
+тимчасовий вузол `lin3` в overlay для CANBRIDGE G473.
 
 Довідка щодо протоколу lin_usb: прошивка CANgaroo
 [STM32G4_TinyUSB_CanLinAio](https://github.com/Schildkroet/CANgaroo/tree/master/firmware/STM32G4_TinyUSB_CanLinAio)

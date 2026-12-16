@@ -7,6 +7,8 @@
 Firmware for the **USBCANFD LIN** adapter: one CAN FD channel and one LIN channel
 on an STM32G431CB, built on [Zephyr](https://zephyrproject.org) and
 [CANnectivity](https://github.com/CANnectivity/cannectivity).
+The same firmware also builds for the **CANBRIDGE G473** board (three CAN FD channels and
+one LIN channel, see [CANBRIDGE G473](#canbridge-g473)).
 
 - **CAN FD** works as a standard gs_usb device: Linux SocketCAN (`can0`), candle_api,
   CANgaroo and any other gs_usb tool.
@@ -37,6 +39,29 @@ Composite USB device, VID:PID 1d50:606f
 The LIN transceiver is always in normal mode, its VBAT (12 V) comes from the LIN connector.
 Without 12 V the LIN frames are reported with errors.
 
+### CANBRIDGE G473
+
+Board [`canbridge_g473`](https://docs.zephyrproject.org/latest/boards/canmodule/canbridge_g473/doc/index.html)
+(STM32G473CB) is already in Zephyr; LIN is added by the application overlay
+`app/boards/canbridge_g473_stm32g473xx.overlay`.
+
+| Function | Pin |
+| --- | --- |
+| CAN1, CAN2, CAN3 | gs_usb channels 0, 1, 2 (`canX`, `canX+1`, `canX+2`) |
+| LIN TX, LIN RX (USART3, TJA1021) | PB10, PB11 |
+| TJA1021 SLP_N | PB2 |
+| STATUS LED (LIN activity, RX and TX) | PA5 |
+
+- SLP_N is driven by the `lin-transceiver-gpio` driver: low after power-up, high after
+  *Start* in CANgaroo, low again after *Stop*.
+- The LIN commander pull-up (INH -> diode -> 1 kOhm, C = 1 nF) is a soldering option. Without
+  it the board works as a responder or a bus monitor.
+- The LIN transceiver is not fitted on every board; without it LIN frames are reported with
+  errors, CAN is not affected.
+
+Tested with three LIN adapters: CANBRIDGE G473 as a bus monitor (frame lengths 1 to 8) and as
+a responder, with two USBCANFD LIN adapters as commander and responder.
+
 ## Building
 
 Requirements: [Zephyr SDK](https://docs.zephyrproject.org/latest/develop/toolchains/zephyr_sdk.html)
@@ -60,6 +85,13 @@ west init -m https://github.com/AlekseyMamontov/Zephyr_projects \
 cd lin-ws
 west update
 west build -p -b usbcanfd_lin Zephyr_projects/app_cannectivity_lin/app -- \
+  -DZEPHYR_EXTRA_MODULES=$PWD/Zephyr_projects/app_cannectivity_lin
+```
+
+For the CANBRIDGE G473 board use `-b canbridge_g473`:
+
+```bash
+west build -p -b canbridge_g473 Zephyr_projects/app_cannectivity_lin/app -- \
   -DZEPHYR_EXTRA_MODULES=$PWD/Zephyr_projects/app_cannectivity_lin
 ```
 
@@ -135,12 +167,13 @@ should be needed. Not tested yet.
 | Path | Contents |
 | --- | --- |
 | `zephyr/module.yml`, `Kconfig`, `CMakeLists.txt` | Zephyr module (board root, DTS root) |
-| `boards/canmodule/usbcanfd_lin/` | Board definition |
+| `boards/canmodule/usbcanfd_lin/` | Board definition (USBCANFD LIN) |
 | `drivers/lin/st/` | STM32 USART LIN driver (Zephyr LIN API) |
 | `dts/bindings/` | `st,stm32-lin` and `lin_usb` bindings |
 | `subsys/usb/device_next/class/lin_usb.c` | lin_usb USB class |
 | `include/lin_usb/` | lin_usb protocol and class API |
 | `app/` | CANnectivity application + LIN engine (`app/src/lin.c`) |
+| `app/boards/` | Per-board overlays: `usbcanfd_lin`, `canbridge_g473` |
 | `doc/*.ldf` | Test LDF files for two adapters |
 | `doc/img/` | Board photos |
 
@@ -149,7 +182,8 @@ should be needed. Not tested yet.
 The board and the LIN driver are proposed for Zephyr:
 [#128425](https://github.com/zephyrproject-rtos/zephyr/pull/128425) (board `usbcanfd_lin`) and
 [#128426](https://github.com/zephyrproject-rtos/zephyr/pull/128426) (STM32 USART LIN driver,
-`st,stm32-lin`). Once they are merged, the copies in this module will be removed.
+`st,stm32-lin`). Once they are merged, the copies in this module will be removed, including
+the temporary `lin3` node in the CANBRIDGE G473 overlay.
 
 Protocol reference for lin_usb: the CANgaroo firmware
 [STM32G4_TinyUSB_CanLinAio](https://github.com/Schildkroet/CANgaroo/tree/master/firmware/STM32G4_TinyUSB_CanLinAio)

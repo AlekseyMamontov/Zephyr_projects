@@ -1,0 +1,86 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Oleksii Mamontov <mamontov1@gmail.com>
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include "../app.overlay"
+
+/ {
+	cannectivity: cannectivity {
+		compatible = "cannectivity";
+		timestamp-counter = <&counters2>;
+
+		channel0 {
+			compatible = "cannectivity-channel";
+			can-controller = <&fdcan1>;
+			activity-leds = <&led_can1>;
+		};
+
+		channel1 {
+			compatible = "cannectivity-channel";
+			can-controller = <&fdcan2>;
+			activity-leds = <&led_can2>;
+		};
+
+		channel2 {
+			compatible = "cannectivity-channel";
+			can-controller = <&fdcan3>;
+			activity-leds = <&led_can3>;
+		};
+	};
+
+	/*
+	 * TJA1021: SLP_N on PB2 (through 1 kOhm). The transceiver sleeps while
+	 * SLP_N is low, the driver raises it in lin_start(). The 1 kOhm commander
+	 * pull-up (INH -> diode -> 1 kOhm) is a soldering option and is only
+	 * active while the transceiver is awake.
+	 */
+	lin_transceiver: lin-transceiver {
+		compatible = "lin-transceiver-gpio";
+		enable-gpios = <&gpiob 2 GPIO_ACTIVE_HIGH>;
+		max-bitrate = <20000>;
+		#phy-cells = <0>;
+	};
+
+	/* Second USB interface (0xFF/0xFF/0x01) for the CANgaroo LindeApiDriver */
+	lin_usb0: lin_usb0 {
+		compatible = "lin_usb";
+		label = "LIN";
+		lin-controllers = <&lin3>;
+	};
+
+	/*
+	 * Out-of-tree copy only: the lin3 node comes with the st,stm32-lin driver
+	 * (zephyrproject-rtos/zephyr#128426). Remove this block then.
+	 */
+	soc {
+		lin3: lin@40004800 {
+			compatible = "st,stm32-lin";
+			reg = <0x40004800 0x400>;
+			clocks = <&rcc STM32_CLOCK(APB1, 18)>;
+			resets = <&rctl STM32_RESET(APB1L, 18)>;
+			interrupts = <39 0>;
+			status = "disabled";
+		};
+	};
+};
+
+/* STATUS LED (PA5) flashes on LIN activity, RX and TX */
+led_lin: &led_stat {
+};
+
+&lin3 {
+	pinctrl-0 = <&usart3_tx_pb10 &usart3_rx_pb11>;
+	pinctrl-names = "default";
+	phys = <&lin_transceiver>;
+	status = "okay";
+};
+
+&timers2 {
+	st,prescaler = <159>;
+	counters2: counter {
+		status = "okay";
+	};
+};
