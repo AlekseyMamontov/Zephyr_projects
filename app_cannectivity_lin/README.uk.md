@@ -2,8 +2,6 @@
 
 [English](README.md) | **Українська**
 
-<img src="doc/img/usbcanfd_lin.webp" alt="Плата USBCANFD LIN" width="600">
-
 <img src="doc/img/two_adapters_test.webp" alt="Два адаптери USBCANFD LIN, на яких проводилися тести" width="350">
 
 Прошивка для адаптера **USBCANFD LIN**: один канал CAN FD і один канал LIN
