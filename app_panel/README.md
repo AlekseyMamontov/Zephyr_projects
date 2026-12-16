@@ -2,7 +2,7 @@
 
 **English** | [Українська](README_uk.md)
 
-<img src="boards/canmodule/can_tft_panel/doc/img/photo_tft_panel_white_min.webp" alt="CAN_TFT_panel" width="600">
+<img src="boards/canmodule/can_tft_panel/doc/img/tft_panel_white_min.webp" alt="CAN_TFT_panel" width="600">
 
 A CAN-connected operator panel for a machine with two heaters, a pneumatic cylinder and a product counter.
 A 3.5" 8-bit TFT (R61581-class controller) driven directly from GPIO, three keys (UP / OK / DOWN), and an
