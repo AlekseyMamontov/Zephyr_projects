@@ -10,7 +10,7 @@ A collection of standalone projects, drivers, and firmware examples for STM32 mi
 | Project | Description | Target Board / MCU |
 | :--- | :--- | :--- |
 | [`app_panel`](./app_panel) | TFT display panel application | `can_tft_panel` (STM32F072) |
-| [`usbcanfd_linl`](./app_cannectivity_lin) | usbcanfd_lin adapters | `usbcanfd_lin` (STM32G4xx) |
+| [`usbcanfd_lin`](./app_cannectivity_lin) | usbcanfd_lin adapters | `usbcanfd_lin` (STM32G4xx) |
 
 
 
