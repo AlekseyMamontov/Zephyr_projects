@@ -150,6 +150,8 @@ struct lin_stm32_data {
 	/* Incremented on every frame end, detects a stale timeout work */
 	uint32_t frame_seq;
 	uint32_t timeout_seq;
+	/* Expiry of the armed timeout, a stale work item may run before it */
+	k_timepoint_t timeout_deadline;
 
 	enum lin_stm32_state state;
 	uint8_t pid;
@@ -179,7 +181,8 @@ struct lin_stm32_events {
 static void lin_stm32_post(struct lin_stm32_events *q, const struct lin_event *evt)
 {
 	if (q->num < ARRAY_SIZE(q->evt)) {
-		q->evt[q->num++] = *evt;
+		q->evt[q->num] = *evt;
+		q->num++;
 	} else {
 		LOG_WRN("event %d dropped", evt->type);
 	}
@@ -285,6 +288,7 @@ static void lin_stm32_start_timeout(struct lin_stm32_data *data, k_timeout_t tim
 {
 	if (!K_TIMEOUT_EQ(timeout, K_NO_WAIT) && !K_TIMEOUT_EQ(timeout, K_FOREVER)) {
 		data->timeout_seq = data->frame_seq;
+		data->timeout_deadline = sys_timepoint_calc(timeout);
 		(void)k_work_reschedule(&data->timeout_work, timeout);
 	}
 }
@@ -323,7 +327,12 @@ static void lin_stm32_rx_complete(const struct device *dev, bool timeout,
 				memcpy(msg->data, data->buf, n - 1U);
 			}
 		}
-		lin_stm32_release(dev, !timeout);
+		/*
+		 * Ignore the rest of a response that is still arriving. After a
+		 * timeout with no byte at all the bus is silent: stay idle, so a
+		 * wakeup pulse is still detected.
+		 */
+		lin_stm32_release(dev, !timeout || n > 0U);
 		lin_stm32_post(q, &evt);
 		return;
 	}
@@ -347,6 +356,18 @@ static void lin_stm32_rx_complete(const struct device *dev, bool timeout,
 	lin_stm32_post(q, &evt);
 }
 
+static void lin_stm32_tx_wakeup_done(const struct device *dev, int status,
+				     struct lin_stm32_events *q)
+{
+	struct lin_event evt = {
+		.type = LIN_EVT_TX_WAKEUP,
+		.status = status,
+	};
+
+	lin_stm32_release(dev, false);
+	lin_stm32_post(q, &evt);
+}
+
 static void lin_stm32_on_break(const struct device *dev, struct lin_stm32_events *q)
 {
 	const struct lin_stm32_config *cfg = dev->config;
@@ -362,6 +383,11 @@ static void lin_stm32_on_break(const struct device *dev, struct lin_stm32_events
 	case LIN_STM32_RX_DATA:
 		/* The next header ends the running response */
 		lin_stm32_rx_complete(dev, false, q);
+		break;
+
+	case LIN_STM32_TX_WAKEUP:
+		/* Wakeup pulse stretched by another node into a break */
+		lin_stm32_tx_wakeup_done(dev, 0, q);
 		break;
 
 	case LIN_STM32_TX_SYNC:
@@ -395,19 +421,7 @@ static bool lin_stm32_filter_match(const struct lin_stm32_data *data, uint8_t pi
 	       (pid & data->filter.mask) == (data->filter.secondary_pid & data->filter.mask);
 }
 
-static void lin_stm32_tx_wakeup_done(const struct device *dev, int status,
-				     struct lin_stm32_events *q)
-{
-	struct lin_event evt = {
-		.type = LIN_EVT_TX_WAKEUP,
-		.status = status,
-	};
-
-	lin_stm32_release(dev, false);
-	lin_stm32_post(q, &evt);
-}
-
-/* Byte received without framing or noise error */
+/* Byte received without framing error */
 static void lin_stm32_on_byte(const struct device *dev, uint8_t byte, struct lin_stm32_events *q)
 {
 	const struct lin_stm32_config *cfg = dev->config;
@@ -417,8 +431,10 @@ static void lin_stm32_on_byte(const struct device *dev, uint8_t byte, struct lin
 
 	switch (data->state) {
 	case LIN_STM32_IDLE:
-		/* Dominant pulse on an idle bus */
+		/* Dominant pulse on an idle bus: one event, then skip until idle */
 		evt.type = LIN_EVT_RX_WAKEUP;
+		data->state = LIN_STM32_SKIP;
+		lin_stm32_rto_arm(cfg->usart, true);
 		lin_stm32_post(q, &evt);
 		break;
 
@@ -510,7 +526,8 @@ static void lin_stm32_on_byte(const struct device *dev, uint8_t byte, struct lin
 
 	case LIN_STM32_RX_DATA:
 		if (data->idx < LIN_STM32_BUF_LEN) {
-			data->buf[data->idx++] = byte;
+			data->buf[data->idx] = byte;
+			data->idx++;
 		}
 
 		if (data->idx >= data->len) {
@@ -531,8 +548,8 @@ static void lin_stm32_on_byte(const struct device *dev, uint8_t byte, struct lin
 	}
 }
 
-/* Byte received with a framing and/or noise error */
-static void lin_stm32_on_error_byte(const struct device *dev, uint8_t byte, bool framing,
+/* Byte received with a framing error */
+static void lin_stm32_on_error_byte(const struct device *dev, uint8_t byte,
 				    struct lin_stm32_events *q)
 {
 	struct lin_stm32_data *data = dev->data;
@@ -543,7 +560,7 @@ static void lin_stm32_on_error_byte(const struct device *dev, uint8_t byte, bool
 		return;
 	}
 
-	if (framing && byte == 0x00U) {
+	if (byte == 0x00U) {
 		/* Start of a break field, LBDF follows */
 		return;
 	}
@@ -614,10 +631,14 @@ static void lin_stm32_isr(const struct device *dev)
 		bool noise = LL_USART_IsActiveFlag_NE(usart);
 		uint8_t byte = LL_USART_ReceiveData8(usart);
 
-		if (framing || noise) {
-			LL_USART_ClearFlag_FE(usart);
+		if (noise) {
+			/* Majority sampling still gives the right bit, the checksum covers it */
 			LL_USART_ClearFlag_NE(usart);
-			lin_stm32_on_error_byte(dev, byte, framing, &q);
+		}
+
+		if (framing) {
+			LL_USART_ClearFlag_FE(usart);
+			lin_stm32_on_error_byte(dev, byte, &q);
 		} else {
 			lin_stm32_on_byte(dev, byte, &q);
 		}
@@ -649,8 +670,13 @@ static void lin_stm32_timeout_handler(struct k_work *work)
 	};
 	k_spinlock_key_t key = k_spin_lock(&data->lock);
 
-	if (data->timeout_seq != data->frame_seq) {
-		/* The frame ended before this work ran */
+	if (data->timeout_seq != data->frame_seq ||
+	    !sys_timepoint_expired(data->timeout_deadline)) {
+		/*
+		 * The frame ended before this work ran, or the work belongs to a
+		 * previous frame and a new frame was started meanwhile (its own
+		 * timeout is rescheduled and runs later).
+		 */
 		k_spin_unlock(&data->lock, key);
 		return;
 	}
@@ -669,8 +695,17 @@ static void lin_stm32_timeout_handler(struct k_work *work)
 	case LIN_STM32_TX_PID:
 	case LIN_STM32_TX_DATA:
 		/* No echo: bus not powered, short circuit or no transceiver */
-		evt.type = data->rx_after_header ? LIN_EVT_RX_DATA : LIN_EVT_TX_DATA;
-		evt.data.pid = data->pid;
+		if (data->rx_after_header) {
+			evt.type = LIN_EVT_RX_DATA;
+			evt.data.pid = data->pid;
+		} else if (data->len > 0U) {
+			evt.type = LIN_EVT_TX_DATA;
+			evt.data.pid = data->pid;
+		} else {
+			/* Header only */
+			evt.type = LIN_EVT_TX_HEADER;
+			evt.header.pid = data->pid;
+		}
 		lin_stm32_release(dev, false);
 		lin_stm32_post(&q, &evt);
 		break;
@@ -849,7 +884,6 @@ static int lin_stm32_stop(const struct device *dev)
 	LL_USART_Disable(cfg->usart);
 	lin_stm32_rxne_irq_disable(cfg->usart);
 	lin_stm32_release(dev, false);
-	data->common.started = false;
 	k_spin_unlock(&data->lock, key);
 
 	if (phy != NULL) {
@@ -859,6 +893,8 @@ static int lin_stm32_stop(const struct device *dev)
 			return err;
 		}
 	}
+
+	data->common.started = false;
 
 	return 0;
 }
@@ -876,9 +912,13 @@ static int lin_stm32_msg_check(const struct lin_msg *msg, bool allow_empty)
 	return 0;
 }
 
-/* Commander: start the header (and response) transmission */
-static int lin_stm32_header_start(const struct device *dev, struct lin_msg *msg, bool rx,
-				  k_timeout_t timeout)
+/*
+ * Commander: start the header (and response) transmission. @p msg is the frame
+ * to send, @p rx_msg is NULL for lin_send() or the same frame for lin_receive(),
+ * where the response is stored.
+ */
+static int lin_stm32_header_start(const struct device *dev, const struct lin_msg *msg,
+				  struct lin_msg *rx_msg, k_timeout_t timeout)
 {
 	const struct lin_stm32_config *cfg = dev->config;
 	struct lin_stm32_data *data = dev->data;
@@ -902,9 +942,9 @@ static int lin_stm32_header_start(const struct device *dev, struct lin_msg *msg,
 	lin_stm32_release(dev, false);
 	data->pid = lin_compute_pid(msg->id);
 
-	if (rx) {
+	if (rx_msg != NULL) {
 		data->rx_after_header = true;
-		data->rx_msg = msg;
+		data->rx_msg = rx_msg;
 		data->rx_cs = msg->checksum_type;
 		data->len = msg->data_len + 1U;
 	} else if (msg->data_len > 0U) {
@@ -912,6 +952,8 @@ static int lin_stm32_header_start(const struct device *dev, struct lin_msg *msg,
 		data->buf[msg->data_len] =
 			lin_stm32_checksum(data->pid, msg->data, msg->data_len, msg->checksum_type);
 		data->len = msg->data_len + 1U;
+	} else {
+		/* Header only: data->len stays 0 (set by lin_stm32_release()) */
 	}
 
 	data->state = LIN_STM32_TX_BREAK;
@@ -931,7 +973,7 @@ static int lin_stm32_send(const struct device *dev, const struct lin_msg *msg, k
 		return err;
 	}
 
-	return lin_stm32_header_start(dev, (struct lin_msg *)msg, false, timeout);
+	return lin_stm32_header_start(dev, msg, NULL, timeout);
 }
 
 static int lin_stm32_receive(const struct device *dev, struct lin_msg *msg, k_timeout_t timeout)
@@ -942,7 +984,7 @@ static int lin_stm32_receive(const struct device *dev, struct lin_msg *msg, k_ti
 		return err;
 	}
 
-	return lin_stm32_header_start(dev, msg, true, timeout);
+	return lin_stm32_header_start(dev, msg, msg, timeout);
 }
 
 /* Responder: send the response to the header just received */
