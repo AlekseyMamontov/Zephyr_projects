@@ -248,6 +248,11 @@ Added to every received temperature (a break, 0xFFFF, stays a break), the result
 
 ### CAN of the panel
 
+
+<img width="605" height="557" alt="tft_3 5_can_scan_stm32f02" src="https://github.com/user-attachments/assets/bf6a9778-cb27-4a2e-a718-c2c53c9d6e51" />
+
+
+
 | Field | Range | Meaning |
 |---|---|---|
 | Node-ID | 1..127 | CANopen address of the panel (heartbeat 0x700 + ID) |
