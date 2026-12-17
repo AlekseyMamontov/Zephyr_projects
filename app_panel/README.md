@@ -249,7 +249,7 @@ Added to every received temperature (a break, 0xFFFF, stays a break), the result
 ### CAN of the panel
 
 
-<img width="605" height="557" alt="tft_3 5_can_scan_stm32f02" src="https://github.com/user-attachments/assets/bf6a9778-cb27-4a2e-a718-c2c53c9d6e51" />
+<img width="300" alt="tft_3 5_can_scan_stm32f02" src="https://github.com/user-attachments/assets/bf6a9778-cb27-4a2e-a718-c2c53c9d6e51" />
 
 
 
