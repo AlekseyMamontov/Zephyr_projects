@@ -12,14 +12,24 @@ CANgaroo LindeApiDriver), in the spirit of can-utils:
 | `lindump` | `candump`, `cansniffer` | print the frames on the bus (monitor, never transmits) |
 | `linsend` | `cansend` | send frames as master, read a slave response, or answer as slave |
 | `linctl` | `ip link` | adapter information, go-to-sleep, wakeup, stop |
+| `lininfo` | — | show what an LDF file describes (no adapter needed) |
 
-The tools use libusb; the shared protocol code is in `lin_usb_host.c`.
+The tools use libusb; the shared protocol code is in `lin_usb_host.c`, the LDF
+reader in `ldf_parser.c`.
 
 ## Build
 
 ```bash
 sudo apt install build-essential cmake pkg-config libusb-1.0-0-dev
 cmake -B build && cmake --build build
+```
+
+Install, so the tools run from any folder without `./build/`:
+
+```bash
+cmake --install build --prefix ~/.local   # into ~/.local/bin, no sudo
+# or for all users:
+sudo cmake --install build                # into /usr/local/bin
 ```
 
 Access to the adapter without root needs the udev rule from the project root
@@ -50,6 +60,7 @@ linctl). To watch what linsend does, run lindump or CANgaroo on a second adapter
 | `-e` | show only frames with errors |
 | `-n COUNT` | exit after COUNT frames |
 | `-T` | table mode: one line per LIN ID, redrawn in place, changed bytes green for 1 s |
+| `-f FILE` | LDF file: frame names, length check, bitrate from `LIN_speed` unless `-b` is given |
 
 ### Output
 
@@ -86,6 +97,25 @@ So the timestamp of a frame with 1 to 7 bytes is the time of the next break, and
 an 8-byte frame looks a few milliseconds "early" next to them.
 
 
+### With an LDF file (-f)
+
+```bash
+lindump -a 0 -T -f ../../doc/test_master_empty_slot.ldf
+```
+
+```
+  ID  PID  NAME            LEN  DATA                      CHECKSUM  PERIOD     COUNT  ERRORS  STATE
+  10   50  MasterCmd       [2]  11 22                    enhanced    50 ms        12       0  ok
+  20   20  SlaveStatus     [3]  11 22 33                 enhanced    50 ms        12       0  length, LDF 2
+  21   61  SlaveLong       [8]                           -            -            0       0  not seen
+  30   F0  Missing         [0]                           -           50 ms        12      12  no response
+```
+
+The frames of the LDF are listed from the start ("not seen" until they come);
+a frame that answers with another length than in the LDF is shown in yellow.
+In the log mode the frame name is added at the end of the line, and
+`LENGTH: LDF n` when the length differs.
+
 ## linsend
 
 Frames are written like in `cansend`, identifier and data in hex:
@@ -95,12 +125,14 @@ Frames are written like in `cansend`, identifier and data in hex:
 | `11#0102AABB` | publish: header 0x11, then the data 01 02 AA BB |
 | `11#01.02.AA.BB` | the same, dots between the bytes are allowed |
 | `30#R8` | request: header 0x30, then read 8 bytes of slave response |
+| `11#0102@20` | any frame + `@DELAY`: its slot lasts DELAY ms (5..65535) |
 
 ```bash
 ./build/linsend 11#0102AABB              # one frame as master
 ./build/linsend 30#R8                    # ask a slave for frame 0x30
 ./build/linsend 11#01 12#0203 30#R8      # three frames, one after another
 ./build/linsend -p 50 -n 10 11#01 12#02  # 10 cycles, a slot every 50 ms
+./build/linsend 11#0102@10 12#AABBCC@20 30#R8@10   # own slot lengths, cycle 40 ms
 ./build/linsend -p 100 3C#00FFFFFFFFFFFFFF -L 1   # periodic, classic checksum
 ./build/linsend -s 30#1122334455667788   # slave: answer header 0x30 until Ctrl+C
 ```
@@ -112,8 +144,8 @@ Frames are written like in `cansend`, identifier and data in hex:
 | `-c CHANNEL` | LIN channel of the adapter (default 0) |
 | `-b BITRATE` | bus bitrate, 1000..20000 bit/s (default 19200) |
 | `-L 1\|2` | LIN version: 2 = enhanced checksum (default), 1 = LIN 1.3 classic |
-| `-p PERIOD` | repeat; slot period 5..65535 ms (each frame every PERIOD x frames) |
-| `-n COUNT` | with `-p`: number of schedule cycles (default: until Ctrl+C) |
+| `-p PERIOD` | repeat; slot length 5..65535 ms of the frames without `@DELAY` |
+| `-n COUNT` | when repeating: number of schedule cycles (default: until Ctrl+C) |
 | `-s` | responder (slave): answer the headers of the given frames |
 | `-x` | also show the protected identifier (PID) |
 
@@ -132,6 +164,66 @@ The lin_usb adapter schedules the bus itself and has no "send one frame"
 request. `linsend` uploads the frames as a schedule table, starts it and stops it
 after the expected frames. The identifiers 0x3C and 0x3D always use the
 classic checksum.
+
+Without `-p` and `@DELAY` the frames are sent once, one after another.
+With `-p` or any `@DELAY` the table repeats; a frame without `@DELAY` then
+gets the `-p` length (20 ms when `-p` is not given). The cycle is the sum of
+the slot lengths.
+
+### Schedule from an LDF file
+
+```bash
+linsend -a 1 -f ../../doc/test_two_adapters.ldf -S Normal   # master: run table Normal
+linsend -a 0 -f ../../doc/test_two_adapters.ldf -N Slave1   # slave: answer as Slave1
+lininfo ../../doc/test_two_adapters.ldf                      # see what the LDF contains
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-f FILE` | LDF file; `LIN_speed` and `LIN_protocol_version` are used unless `-b` / `-L` are given |
+| `-S TABLE` | master: one slot per entry of the schedule table, its `delay` is the slot length |
+| `-N NODE` | slave: answer every frame published by this node |
+
+With `-S`, frames published by the master are sent with the initial values of
+their signals (`Signals` section), frames published by a slave become requests
+(`ID#Rlength`). `MasterReq` in a table sends `3C 00 FF FF FF FF FF FF FF`,
+`SlaveResp` reads 8 bytes from 0x3D. Node configuration commands (`AssignNAD`
+and others) are not supported. With `-N` the frames of the node are answered
+with the initial values of their signals. The frame name is printed at the end
+of each line. A table can have up to 16 entries (one table of the adapter).
+
+The LDF reader takes `Nodes`, `Signals`, `Frames` and `Schedule_tables`; other
+sections are skipped.
+
+## lininfo
+
+```bash
+lininfo ../../doc/test_master_empty_slot.ldf
+```
+
+```
+file:         ../../doc/test_master_empty_slot.ldf
+LIN version:  2.1 (enhanced checksum)
+bitrate:      19200 bit/s
+master:       Master
+slaves:       Slave1 Slave2
+
+frames:
+  ID  PID  NAME            PUBLISHER       LEN  INITIAL DATA
+  10   50  MasterCmd       Master          [2]  11 22
+  20   20  SlaveStatus     Slave1          [2]  (answered by the slave)
+  ...
+
+schedule tables (linsend -f FILE -S TABLE):
+  Normal: 5 slot(s), cycle 50 ms
+       10 ms  10  MasterCmd       master sends the data
+       10 ms  30  Missing         request, slave answers
+  ...
+
+slave nodes (linsend -f FILE -N NODE):
+  Slave1         20 SlaveStatus 21 SlaveLong
+  Slave2         30 Missing 31 MissingLong
+```
 
 ## linctl
 

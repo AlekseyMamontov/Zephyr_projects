@@ -172,6 +172,7 @@ CANgaroo, у стилі can-utils. Працюють через libusb з тим 
 | `lindump` | показує шину як `candump` (монітор, нічого не передає); `-T` — таблиця, рядок на кожен LIN ID, змінені байти зеленим |
 | `linsend` | надсилає кадри як `cansend`: `11#0102AABB` як майстер, `30#R8` — запит до слейва, `-s` — відповідати як слейв |
 | `linctl` | інформація про адаптер, команда сну, пробудження |
+| `lininfo` | показує, що описано у файлі LDF; той самий LDF беруть `linsend -f`/`lindump -f` |
 
 ```bash
 cd tools/lin-utils
@@ -193,7 +194,7 @@ cmake -B build && cmake --build build
 | `include/lin_usb/` | Протокол lin_usb і API класу |
 | `app/` | Застосунок CANnectivity + LIN-рушій (`app/src/lin.c`) |
 | `app/boards/` | Overlay для плат: `usbcanfd_lin`, `canbridge_g473` |
-| `tools/lin-utils/` | Утиліти для комп’ютера: lindump, linsend, linctl (libusb) |
+| `tools/lin-utils/` | Утиліти для комп’ютера: lindump, linsend, linctl, lininfo (libusb) |
 | `doc/*.ldf` | Тестові LDF для двох адаптерів |
 | `doc/img/` | Фото плати |
 

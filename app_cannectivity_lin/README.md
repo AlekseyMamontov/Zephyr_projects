@@ -172,6 +172,7 @@ CANgaroo, in the spirit of can-utils. It uses libusb and the same lin_usb protoc
 | `lindump` | print the bus like `candump` (monitor, never transmits); `-T`: table, one line per LIN ID, changed bytes in green |
 | `linsend` | send frames like `cansend`: `11#0102AABB` as master, `30#R8` to read a slave, `-s` to answer as slave |
 | `linctl` | adapter information, go-to-sleep, wakeup |
+| `lininfo` | show what an LDF file describes; `linsend -f`/`lindump -f` use the same LDF |
 
 ```bash
 cd tools/lin-utils
@@ -193,7 +194,7 @@ cmake -B build && cmake --build build
 | `include/lin_usb/` | lin_usb protocol and class API |
 | `app/` | CANnectivity application + LIN engine (`app/src/lin.c`) |
 | `app/boards/` | Per-board overlays: `usbcanfd_lin`, `canbridge_g473` |
-| `tools/lin-utils/` | Terminal tools for the host: lindump, linsend, linctl (libusb) |
+| `tools/lin-utils/` | Terminal tools for the host: lindump, linsend, linctl, lininfo (libusb) |
 | `doc/*.ldf` | Test LDF files for two adapters |
 | `doc/img/` | Board photos |
 

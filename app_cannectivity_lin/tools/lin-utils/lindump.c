@@ -12,6 +12,7 @@
  * Run:    ./build/lindump -l   (list adapters)
  *         ./build/lindump      (first adapter, channel 0, 19200 bit/s)
  *         ./build/lindump -T   (table: one line per LIN ID, changes in green)
+ *         ./build/lindump -T -f test.ldf   (with frame names from an LDF file)
  */
 
 #include <endian.h>
@@ -26,6 +27,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "ldf_parser.h"
 #include "lin_usb_host.h"
 
 #define BULK_READ_TIMEOUT_MILLISECONDS 100U
@@ -47,7 +49,28 @@ struct program_options {
 	bool errors_only;
 	unsigned long frame_count_limit;
 	bool table_mode;
+	bool bitrate_given;   /* -b given: overrides LIN_speed of the LDF */
+	const char *ldf_path; /* -f */
 };
+
+/* The LDF of -f (large, so not on the stack) */
+static struct ldf_file ldf_description;
+static bool ldf_loaded;
+
+/* The LDF description of a frame, NULL without -f or for an unknown identifier */
+static const struct ldf_frame *ldf_frame_of(uint8_t identifier)
+{
+	return ldf_loaded ? ldf_find_frame_by_identifier(&ldf_description, identifier) : NULL;
+}
+
+/* A frame that answered correctly, but with another length than in the LDF */
+static bool length_differs_from_ldf(uint8_t identifier, uint8_t length, uint8_t flags)
+{
+	const struct ldf_frame *description = ldf_frame_of(identifier);
+
+	return description != NULL && (flags & LIN_USB_FRAME_FLAG_ERROR) == 0U &&
+	       (flags & LIN_USB_FRAME_FLAG_WAKEUP) == 0U && length != description->length;
+}
 
 static volatile sig_atomic_t stop_requested;
 
@@ -75,6 +98,8 @@ static void print_usage(const char *program_name)
 		"  -e          show only frames with errors\n"
 		"  -n COUNT    exit after COUNT frames\n"
 		"  -T          table mode: one line per LIN ID, changed bytes in green\n"
+		"  -f FILE     LIN description file (LDF): frame names, expected lengths,\n"
+		"              bitrate from LIN_speed unless -b is given\n"
 		"  -h          this help\n"
 		"\n"
 		"Output: (time)  linN  RX|TX  ID  [length]  data  checksum/flags\n",
@@ -152,8 +177,17 @@ static void print_timestamp(enum timestamp_format format, uint32_t device_millis
 
 static void print_frame(const lin_usb_host_frame_t *frame, const struct program_options *options)
 {
+	uint8_t identifier = frame->lin_id & LIN_IDENTIFIER_MASK;
+	const struct ldf_frame *description = ldf_frame_of(identifier);
+
 	print_timestamp(options->timestamp_format, le32toh(frame->timestamp_ms));
 	lin_print_frame(frame, options->show_protected_identifier);
+	if (description != NULL && (frame->flags & LIN_USB_FRAME_FLAG_WAKEUP) == 0U) {
+		printf("  %s", description->name);
+		if (length_differs_from_ldf(identifier, frame->dlc, frame->flags)) {
+			printf("  LENGTH: LDF %u", description->length);
+		}
+	}
 	printf("\n");
 }
 
@@ -263,20 +297,31 @@ static void table_draw(struct table_state *table, const struct program_options *
 	       options->channel, options->bitrate, table->total_frames, table->total_errors,
 	       table->wakeup_count, table->bus_sleeping ? "SLEEP" : "awake");
 	printf(TERMINAL_CLEAR_LINE "\n");
-	printf("  ID  PID  LEN  DATA                      CHECKSUM  PERIOD     COUNT  ERRORS  STATE"
-	       TERMINAL_CLEAR_LINE "\n");
+	printf("  ID  PID  %sLEN  DATA                      CHECKSUM  PERIOD     COUNT  ERRORS  STATE"
+	       TERMINAL_CLEAR_LINE "\n", ldf_loaded ? "NAME            " : "");
 
 	for (uint8_t identifier = 0; identifier < LIN_IDENTIFIER_COUNT; identifier++) {
 		const struct table_row *row = &table->rows[identifier];
 		bool error = (row->last_flags & LIN_USB_FRAME_FLAG_ERROR) != 0U;
 		bool responded = (row->last_flags & LIN_USB_FRAME_FLAG_RESPONDED) != 0U;
 
-		if (!row->seen) {
+		const struct ldf_frame *description = ldf_frame_of(identifier);
+
+		/* With an LDF its frames are listed before they are seen */
+		if (!row->seen && description == NULL) {
 			continue;
 		}
 
-		printf("  %02X   %02X  [%u]  ", identifier, lin_protected_identifier(identifier),
-		       row->length);
+		printf("  %02X   %02X  ", identifier, lin_protected_identifier(identifier));
+		if (ldf_loaded) {
+			printf("%-14.14s  ", description != NULL ? description->name : "?");
+		}
+		if (!row->seen) {
+			printf("[%u]  %-24s %-8s  %4s     %8u  %6u  not seen" TERMINAL_CLEAR_LINE "\n",
+			       description->length, "", "-", "-", 0U, 0U);
+			continue;
+		}
+		printf("[%u]  ", row->length);
 
 		for (uint8_t index = 0; index < 8U; index++) {
 			if (index >= row->length) {
@@ -301,6 +346,8 @@ static void table_draw(struct table_state *table, const struct program_options *
 			printf(TERMINAL_RED "checksum" TERMINAL_RESET);
 		} else if (row->last_flags & LIN_USB_FRAME_FLAG_SLEEP) {
 			printf(TERMINAL_YELLOW "SLEEP" TERMINAL_RESET);
+		} else if (length_differs_from_ldf(identifier, row->length, row->last_flags)) {
+			printf(TERMINAL_YELLOW "length, LDF %u" TERMINAL_RESET, description->length);
 		} else {
 			printf("ok");
 		}
@@ -323,7 +370,7 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 		.timestamp_format = TIMESTAMP_ZERO,
 	};
 
-	while ((option = getopt(argument_count, arguments, "la:c:b:t:xen:Th")) != -1) {
+	while ((option = getopt(argument_count, arguments, "la:c:b:t:xen:Tf:h")) != -1) {
 		switch (option) {
 		case 'l':
 			options->list_adapters = true;
@@ -336,6 +383,10 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 			break;
 		case 'b':
 			options->bitrate = (uint32_t)strtoul(optarg, NULL, 0);
+			options->bitrate_given = true;
+			break;
+		case 'f':
+			options->ldf_path = optarg;
 			break;
 		case 't':
 			switch (optarg[0]) {
@@ -369,6 +420,20 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 			break;
 		default:
 			return false;
+		}
+	}
+
+	if (options->ldf_path != NULL) {
+		char error_text[160];
+
+		if (ldf_load(options->ldf_path, &ldf_description, error_text, sizeof(error_text)) !=
+		    0) {
+			fprintf(stderr, "lindump: %s: %s\n", options->ldf_path, error_text);
+			return false;
+		}
+		ldf_loaded = true;
+		if (!options->bitrate_given && ldf_description.bitrate != 0U) {
+			options->bitrate = ldf_description.bitrate;
 		}
 	}
 
