@@ -1,3 +1,0 @@
-/home/oleksii/Документи/FLASH_for_adapter/LIN/CLOUDE_CODE_AI_LIN/app_cannectivity_lin/tools/lindump/build/CMakeFiles/lindump.dir
-/home/oleksii/Документи/FLASH_for_adapter/LIN/CLOUDE_CODE_AI_LIN/app_cannectivity_lin/tools/lindump/build/CMakeFiles/edit_cache.dir
-/home/oleksii/Документи/FLASH_for_adapter/LIN/CLOUDE_CODE_AI_LIN/app_cannectivity_lin/tools/lindump/build/CMakeFiles/rebuild_cache.dir
