@@ -17,8 +17,8 @@
 #define LIN_SLAVE_RESPONSE_IDENTIFIER 0x3DU
 
 /*
- * Schedule delays are rounded: the monitor timing is approximate. Slots are
- * usually multiples of 10 ms; 5 ms is used for faster tables.
+ * Schedule delays are rounded to the usual slot grid: multiples of 10 ms,
+ * 5 ms for faster tables.
  */
 #define DELAY_ROUNDING_MILLISECONDS      10U
 #define FAST_DELAY_ROUNDING_MILLISECONDS 5U
@@ -162,9 +162,9 @@ struct captured_schedule {
 
 /*
  * The schedule: the last cycle of the bus. The delay of an entry is the time
- * between the reports of the previous frame and of this one, averaged over the
- * cycles seen and rounded; the rounded delays are corrected so that they add up
- * to the measured cycle.
+ * from its header to the next header, averaged over the cycles seen and
+ * rounded; the rounded delays are corrected so that they add up to the
+ * measured cycle.
  */
 static void build_schedule(const struct ldf_capture *capture, struct captured_schedule *schedule)
 {
@@ -232,8 +232,13 @@ static void build_schedule(const struct ldf_capture *capture, struct captured_sc
 		for (size_t measured = 0; measured < cycles_measured; measured++) {
 			size_t this_back = back + measured * cycle;
 
-			delay_sum += (double)(uint32_t)(sequence_time(capture, this_back) -
-							sequence_time(capture, this_back + 1U));
+			if (back == 0U) {
+				/* Newest frame has no next one yet: use the cycles before */
+				this_back += cycle;
+			}
+			/* The slot lasts from its header to the next header */
+			delay_sum += (double)(uint32_t)(sequence_time(capture, this_back - 1U) -
+							sequence_time(capture, this_back));
 		}
 
 		schedule->identifiers[index] = sequence_identifier(capture, back);
@@ -311,9 +316,8 @@ int ldf_capture_write(const struct ldf_capture *capture, const char *path, uint3
 		" * - Frames that never got an answer are published by \"" UNKNOWN_NODE_NAME "\";\n"
 		" *   their length 8 is a guess.\n"
 		" * - One signal per byte; the initial values are the last data seen.\n"
-		" * - Schedule: the order is exact, the delays are estimated from the\n"
-		" *   monitor (a short response ends at the next break) and rounded to\n"
-		" *   %u ms; the whole cycle%s.\n"
+		" * - Schedule: the order and the delays are measured from the header\n"
+		" *   times; the delays are rounded to %u ms; the whole cycle%s.\n"
 		" */\n\n",
 		time_text, bitrate, capture->total_frames, identifier_count,
 		schedule.cycle_milliseconds != 0U ? schedule.rounding_milliseconds

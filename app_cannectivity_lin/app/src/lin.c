@@ -20,7 +20,9 @@
  *
  * The 1 kOhm commander pull-up (lin-commander-gpios in zephyr,user) is on in master mode.
  *
- * Every frame on the bus is reported to the host with lin_usb_report_frame().
+ * Every frame on the bus is reported to the host with lin_usb_report_frame(). The timestamp
+ * of a frame is the time of its header (break), not the time of the report: a short response
+ * of unknown length is reported only at the next break or at the timeout.
  * LIN callbacks run in ISR context; nothing here blocks.
  */
 
@@ -86,6 +88,7 @@ struct lin_channel {
 	uint8_t pid;
 	bool tx;          /* this node sends the response */
 	bool auto_len;    /* response of unknown length (monitor) */
+	uint32_t header_milliseconds; /* k_uptime of the header of the frame in flight */
 };
 
 #define LIN_CH_INIT(node_id, prop, idx)                                                            \
@@ -273,6 +276,15 @@ static inline void lin_led_activity(bool tx)
 }
 #endif /* LIN LEDs */
 
+/* Remember when the header of the frame in flight started (its report carries this time) */
+static void lin_header_started(struct lin_channel *c)
+{
+	uint32_t now = k_uptime_get_32();
+
+	/* 0 asks lin_usb_report_frame() for the report time: avoid it */
+	c->header_milliseconds = now != 0U ? now : 1U;
+}
+
 static void lin_report(struct lin_channel *c, uint8_t pid, const uint8_t *data, uint8_t dlc,
 		       uint8_t flags)
 {
@@ -281,6 +293,10 @@ static void lin_report(struct lin_channel *c, uint8_t pid, const uint8_t *data, 
 		.channel = c->ch,
 		.dlc = dlc,
 		.flags = flags,
+		/* A frame: time of its header. Wakeup (no frame): 0 = time of the report */
+		.timestamp_ms = (flags & LIN_USB_FRAME_FLAG_WAKEUP) != 0U
+					? 0U
+					: sys_cpu_to_le32(c->header_milliseconds),
 	};
 
 	if (data != NULL && dlc > 0U) {
@@ -337,6 +353,7 @@ static void lin_timer_expiry(struct k_timer *timer)
 	}
 
 	memset(&c->msg, 0, sizeof(c->msg));
+	lin_header_started(c);
 	c->msg.id = s->e.lin_id & LIN_ID_MASK;
 	c->msg.data_len = s->e.dlc;
 	c->msg.checksum_type = lin_cs_type(c, c->msg.id);
@@ -367,6 +384,7 @@ static void lin_on_header(struct lin_channel *c, uint8_t pid)
 	struct lin_slot *s = NULL;
 	int err;
 
+	lin_header_started(c);
 	c->pid = pid;
 	memset(&c->msg, 0, sizeof(c->msg));
 	c->msg.id = id;
@@ -770,6 +788,7 @@ static int lin_op_sleep_wakeup(const struct device *dev, uint8_t ch, uint8_t com
 			c->msg.checksum_type = LIN_CHECKSUM_CLASSIC;
 			c->pid = lin_compute_pid(LIN_ID_MASTER_REQ);
 			c->tx = true;
+			lin_header_started(c);
 			err = lin_send(c->lin, &c->msg, lin_frame_timeout(c, 8U));
 		}
 		c->sleeping = true;

@@ -5,7 +5,8 @@
  * Draft LDF from the frames seen on the bus (lindump -w FILE).
  *
  * What the monitor sees: identifiers, lengths, data, checksum type and the
- * order and timing of the frames. What it cannot see: which node sent a
+ * order and timing of the frames (the adapter stamps each frame with the
+ * time of its header). What it cannot see: which node sent a
  * response and how the bytes are split into signals. The written file is a
  * draft with a comment that lists what to check.
  */

@@ -88,12 +88,11 @@ lindump  lin0  19200 bit/s  frames 19  errors 2  wakeups 0  bus awake
 Changed bytes are shown in green for one second, errors in red, a go-to-sleep
 command in yellow. The screen does not scroll, like `cansniffer` from can-utils.
 
-### Timestamps of short frames
+### Timestamps
 
-In monitor mode the length of a response is not known in advance. A response of
-8 bytes ends at its last byte, a shorter one when the next header (break) starts.
-So the timestamp of a frame with 1 to 7 bytes is the time of the next break, and
-an 8-byte frame looks a few milliseconds "early" next to them.
+The adapter stamps every frame with the time of its header, so the times and
+the PERIOD column are exact to 1 ms, also for short responses that the
+monitor can only end at the next break.
 
 
 ### With an LDF file (-f)
@@ -133,9 +132,8 @@ What the monitor cannot know, and the comment at the top of the file lists:
   move the frames of a slave to a slave node before using `linsend -N`;
 - **frames without an answer** are published by `Unknown`, length 8 is a guess;
 - **signals**: one per byte; split them by hand if a byte holds several values;
-- **slot delays** are estimated (a short response ends at the next break or at
-  the read timeout) and rounded to 10 ms (5 ms for fast tables); the order of
-  the frames and the whole cycle are exact.
+- **slot delays** are measured from the header times and rounded to 10 ms
+  (5 ms for fast tables); the order of the frames and the whole cycle are exact.
 
 With the draft as it is, `linsend -f capture.ldf -S Captured` replays the whole
 bus from one adapter: all answered frames are sent by it as master.

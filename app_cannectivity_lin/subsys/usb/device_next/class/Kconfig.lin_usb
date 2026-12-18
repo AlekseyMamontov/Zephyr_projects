@@ -40,7 +40,9 @@ config USBD_LIN_USB_POOL_SIZE
 
 config USBD_LIN_USB_SW_VERSION
 	hex "Software version reported to the host (major << 16 | minor << 8 | patch)"
-	default 0x000100
+	default 0x000200
+	help
+	  0.2.0: the timestamp of a frame is the time of its header.
 
 config USBD_LIN_USB_HW_VERSION
 	int "Hardware version reported to the host"
