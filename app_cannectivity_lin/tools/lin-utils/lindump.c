@@ -13,6 +13,7 @@
  *         ./build/lindump      (first adapter, channel 0, 19200 bit/s)
  *         ./build/lindump -T   (table: one line per LIN ID, changes in green)
  *         ./build/lindump -T -f test.ldf   (with frame names from an LDF file)
+ *         ./build/lindump -T -w capture.ldf  (write a draft LDF of the bus on exit)
  */
 
 #include <endian.h>
@@ -28,6 +29,7 @@
 #include <time.h>
 
 #include "ldf_parser.h"
+#include "ldf_writer.h"
 #include "lin_usb_host.h"
 
 #define BULK_READ_TIMEOUT_MILLISECONDS 100U
@@ -51,11 +53,15 @@ struct program_options {
 	bool table_mode;
 	bool bitrate_given;   /* -b given: overrides LIN_speed of the LDF */
 	const char *ldf_path; /* -f */
+	const char *capture_path; /* -w */
 };
 
 /* The LDF of -f (large, so not on the stack) */
 static struct ldf_file ldf_description;
 static bool ldf_loaded;
+
+/* Frames collected for -w */
+static struct ldf_capture bus_capture;
 
 /* The LDF description of a frame, NULL without -f or for an unknown identifier */
 static const struct ldf_frame *ldf_frame_of(uint8_t identifier)
@@ -100,6 +106,8 @@ static void print_usage(const char *program_name)
 		"  -T          table mode: one line per LIN ID, changed bytes in green\n"
 		"  -f FILE     LIN description file (LDF): frame names, expected lengths,\n"
 		"              bitrate from LIN_speed unless -b is given\n"
+		"  -w FILE     on exit write a draft LDF of what was seen on the bus\n"
+		"              (identifiers, lengths, data, schedule; check it before use)\n"
 		"  -h          this help\n"
 		"\n"
 		"Output: (time)  linN  RX|TX  ID  [length]  data  checksum/flags\n",
@@ -370,7 +378,7 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 		.timestamp_format = TIMESTAMP_ZERO,
 	};
 
-	while ((option = getopt(argument_count, arguments, "la:c:b:t:xen:Tf:h")) != -1) {
+	while ((option = getopt(argument_count, arguments, "la:c:b:t:xen:Tf:w:h")) != -1) {
 		switch (option) {
 		case 'l':
 			options->list_adapters = true;
@@ -387,6 +395,9 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 			break;
 		case 'f':
 			options->ldf_path = optarg;
+			break;
+		case 'w':
+			options->capture_path = optarg;
 			break;
 		case 't':
 			switch (optarg[0]) {
@@ -502,6 +513,9 @@ int main(int argument_count, char **arguments)
 		if (result == 0) {
 			continue;
 		}
+		if (options.capture_path != NULL) {
+			ldf_capture_add(&bus_capture, &frame);
+		}
 		if (options.table_mode) {
 			table_update(&table, &frame);
 			continue;
@@ -527,6 +541,19 @@ cleanup:
 	if (adapter.interface_claimed) {
 		print_dropped_frames(&adapter, options.channel);
 		lin_channel_stop(&adapter, options.channel);
+	}
+	if (adapter.interface_claimed && options.capture_path != NULL) {
+		char summary_text[128];
+		char error_text[128];
+
+		if (ldf_capture_write(&bus_capture, options.capture_path, options.bitrate, summary_text,
+				      sizeof(summary_text), error_text, sizeof(error_text)) == 0) {
+			fprintf(stderr, "lindump: wrote %s: %s\n", options.capture_path, summary_text);
+			fprintf(stderr, "lindump: check it with: lininfo %s\n", options.capture_path);
+		} else {
+			fprintf(stderr, "lindump: %s: %s\n", options.capture_path, error_text);
+			exit_code = EXIT_FAILURE;
+		}
 	}
 	lin_adapter_close(&adapter);
 

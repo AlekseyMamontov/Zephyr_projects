@@ -195,7 +195,7 @@ cmake -B build && cmake --build build
 | `app/` | Застосунок CANnectivity + LIN-рушій (`app/src/lin.c`) |
 | `app/boards/` | Overlay для плат: `usbcanfd_lin`, `canbridge_g473` |
 | `tools/lin-utils/` | Утиліти для комп’ютера: lindump, linsend, linctl, lininfo (libusb) |
-| `doc/*.ldf` | Тестові LDF для двох адаптерів |
+| `doc/*.ldf`, `doc/LDF.uk.md` | Тестові LDF для двох адаптерів і опис структури LDF |
 | `doc/img/` | Фото плати |
 
 ## Upstream

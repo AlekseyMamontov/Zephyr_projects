@@ -59,6 +59,7 @@ linctl). To watch what linsend does, run lindump or CANgaroo on a second adapter
 | `-n COUNT` | exit after COUNT frames |
 | `-T` | table mode: one line per LIN ID, redrawn in place, changed bytes green for 1 s |
 | `-f FILE` | LDF file: frame names, length check, bitrate from `LIN_speed` unless `-b` is given |
+| `-w FILE` | on exit write a draft LDF of what was seen on the bus |
 
 ### Output
 
@@ -114,7 +115,31 @@ a frame that answers with another length than in the LDF is shown in yellow.
 In the log mode the frame name is added at the end of the line, and
 `LENGTH: LDF n` when the length differs.
 
-## linsend
+### Draft LDF from the bus (-w)
+
+```bash
+lindump -a 0 -T -w capture.ldf     # listen for a few cycles, then Ctrl+C
+lininfo capture.ldf                # check what was written
+```
+
+On exit lindump writes an LDF with what the monitor saw: the bitrate, the LIN
+version (from the checksum type), one frame per identifier with its length and
+last data (one 8-bit signal per byte), and a schedule table `Captured` with
+the repeating order of the frames and the measured cycle.
+
+What the monitor cannot know, and the comment at the top of the file lists:
+
+- **who answers a frame**: every answered frame is published by `Master`;
+  move the frames of a slave to a slave node before using `linsend -N`;
+- **frames without an answer** are published by `Unknown`, length 8 is a guess;
+- **signals**: one per byte; split them by hand if a byte holds several values;
+- **slot delays** are estimated (a short response ends at the next break or at
+  the read timeout) and rounded to 10 ms (5 ms for fast tables); the order of
+  the frames and the whole cycle are exact.
+
+With the draft as it is, `linsend -f capture.ldf -S Captured` replays the whole
+bus from one adapter: all answered frames are sent by it as master.
+
 
 Frames are written like in `cansend`, identifier and data in hex:
 
@@ -191,7 +216,8 @@ with the initial values of their signals. The frame name is printed at the end
 of each line. A table can have up to 16 entries (one table of the adapter).
 
 The LDF reader takes `Nodes`, `Signals`, `Frames` and `Schedule_tables`; other
-sections are skipped.
+sections are skipped. The structure of an LDF file and the test files are
+described in [doc/LDF.md](../../doc/LDF.md).
 
 ## lininfo
 

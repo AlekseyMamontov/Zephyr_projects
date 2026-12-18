@@ -4,8 +4,8 @@ project(lin-utils C)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 
-# Host side of the lin_usb protocol and the LDF reader, shared by all tools
-add_library(lin_usb_host STATIC lin_usb_host.c ldf_parser.c)
+# Host side of the lin_usb protocol, the LDF reader and writer, shared by all tools
+add_library(lin_usb_host STATIC lin_usb_host.c ldf_parser.c ldf_writer.c)
 target_include_directories(lin_usb_host PUBLIC
 	${CMAKE_CURRENT_SOURCE_DIR}
 	${CMAKE_CURRENT_SOURCE_DIR}/../../include/lin_usb)

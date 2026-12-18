@@ -195,7 +195,7 @@ cmake -B build && cmake --build build
 | `app/` | CANnectivity application + LIN engine (`app/src/lin.c`) |
 | `app/boards/` | Per-board overlays: `usbcanfd_lin`, `canbridge_g473` |
 | `tools/lin-utils/` | Terminal tools for the host: lindump, linsend, linctl, lininfo (libusb) |
-| `doc/*.ldf` | Test LDF files for two adapters |
+| `doc/*.ldf`, `doc/LDF.md` | Test LDF files for two adapters and a description of the LDF structure |
 | `doc/img/` | Board photos |
 
 ## Upstream
