@@ -1,0 +1,1 @@
+/usr/bin/cc CMakeFiles/lindump.dir/lindump.c.o -o lindump  /usr/lib/x86_64-linux-gnu/libusb-1.0.so 
