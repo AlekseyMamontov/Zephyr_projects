@@ -1,5 +1,9 @@
 # lin-utils
 
+**English** | [Українська](README.uk.md)
+
+**English** | [Українська](README.uk.md)
+
 Terminal tools for a LIN adapter with the lin_usb protocol (the one used by the
 CANgaroo LindeApiDriver), in the spirit of can-utils:
 
