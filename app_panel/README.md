@@ -249,8 +249,9 @@ Added to every received temperature (a break, 0xFFFF, stays a break), the result
 ### CAN of the panel
 
 
-<img width="300" alt="tft_3 5_can_scan_stm32f02" src="https://github.com/user-attachments/assets/bf6a9778-cb27-4a2e-a718-c2c53c9d6e51" />
-
+<a href="https://youtube.com/shorts/0nObuK0PdV8">
+  <img src="https://img.youtube.com/vi/0nObuK0PdV8/hqdefault.jpg" width="600" alt="CAN Bus Scan Test: STM32F072 + Zephyr RTOS">
+</a>
 
 
 | Field | Range | Meaning |
