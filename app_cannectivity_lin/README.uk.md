@@ -2,7 +2,7 @@
 
 [English](README.md) | **Українська**
 
-<img src="doc/img/two_adapters_test.webp" alt="Два адаптери USBCANFD LIN, на яких проводилися тести" width="350">
+<img src="doc/img/usbcanfd_lin.webp" alt="Адаптер USBCANFD LIN" width="450">
 
 Прошивка для адаптера **USBCANFD LIN**: один канал CAN FD і один канал LIN
 на STM32G431CB, побудована на [Zephyr](https://zephyrproject.org) і

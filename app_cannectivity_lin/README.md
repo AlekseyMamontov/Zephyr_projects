@@ -2,7 +2,7 @@
 
 **English** | [Українська](README.uk.md)
 
-<img src="doc/img/two_adapters_test.webp" alt="Two USBCANFD LIN adapters used for the tests" width="350">
+<img src="doc/img/usbcanfd_lin.webp" alt="USBCANFD LIN adapter" width="450">
 
 Firmware for the **USBCANFD LIN** adapter: one CAN FD channel and one LIN channel
 on an STM32G431CB, built on [Zephyr](https://zephyrproject.org) and
