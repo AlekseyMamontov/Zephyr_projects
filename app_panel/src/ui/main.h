@@ -77,6 +77,10 @@ struct Ram_to_Flash_block{
     uint8_t  bit_offset[8];
     uint8_t  status_object[8];
 
+    uint16_t heartbeat_period_ms;  // CANopen 0x1017, 0 - no heartbeat
+    uint8_t  sdo_operational_access; // SDO while the machine works (Operational): 0 off, 1 read only, 2 read and write
+    uint8_t  language;               // interface: 0 Ukrainian, 1 English (menu "Мова / Language", SDO 0x2041)
+
 };
 
 

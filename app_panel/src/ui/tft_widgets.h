@@ -46,6 +46,8 @@ const struct tft_screen Screen_terminal;
 const struct tft_screen Screen_manual;
 const struct tft_screen Screen_correction;
 const struct tft_screen Screen_can_settings;
+const struct tft_screen Screen_can_outputs;
+const struct tft_screen Screen_sdo;
 
 //////////////////////////////////// SCREEN 1 ////////////////////////////////////
 
@@ -64,25 +66,29 @@ struct tft_window Screen1_win={
 };
 
 /*------------------------------- Widget Matrix -------------------------------------*/
-const static
-uint8_t Matrix_code_block[]={
-		fSET_font18pt,
-		//0
-		fSET_cursorXY(8,0),fSET_SYMVOL(0xF8,0x00,0xA3),
-		fSAVE_background,fSET_background(0xF8,0x00),0x20,0x20,М,а,т,р,и,ц,я,0x20,fLOAD_background,
-		fSET_SYMVOL(0xF8,0x00,0xA4),
-		// 1-3
-		fSET_cursorXY(8,1),fSET_SYMVOL(0xF8,0x00,0xA6),fSET_cursorX(19),fSET_SYMVOL(0xF8,0x00,0xA5),
-		fSET_cursorXY(8,2),fSET_SYMVOL(0xF8,0x00,0xA6),fSET_cursorX(19),fSET_SYMVOL(0xF8,0x00,0xA5),
-		fSET_cursorXY(8,3),fSET_SYMVOL(0xF8,0x00,0xA6),fSET_cursorX(19),fSET_SYMVOL(0xF8,0x00,0xA5),
-		// 4
-		fSET_cursorXY(8,4),fSET_SYMVOL(0xF8,0x00,0xA6),' ','o','n',':',fCALL_Widget_block(1),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(0xF8,0x00,0xA5),
-        // 5
-		fSET_cursorXY(8,5),fSET_SYMVOL(0xF8,0x00,0xA6),'o','f','f',':',fCALL_Widget_block(2),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(0xF8,0x00,0xA5),
-		// 6
-		fSET_cursorXY(8,6),fSAVE_color_font,fSET_font_color(0xF8,0x00),0x9E,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font,
-		0,0,0
-};
+/* the frame is a macro: the same in both languages, only the title differs (language table in panel.c) */
+/* colours as arguments: the grey variant is shown while there is no temperature (frame_state_select in panel.c) */
+#define MATRIX_CODE_BLOCK_FRAME(block_name, frame_high, frame_low, text_high, text_low, ...) \
+const static uint8_t block_name[]={ \
+		fSET_font_color(0xFF,0xFF), \
+		fSET_font18pt, \
+		fSET_cursorXY(8,0),fSET_SYMVOL(frame_high,frame_low,0xA3), \
+		fSAVE_background,fSET_background(frame_high,frame_low),__VA_ARGS__,fLOAD_background, \
+		fSET_SYMVOL(frame_high,frame_low,0xA4), \
+		fSET_font_color(text_high,text_low), \
+		fSET_cursorXY(8,1),fSET_SYMVOL(frame_high,frame_low,0xA6),fSET_cursorX(19),fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,2),fSET_SYMVOL(frame_high,frame_low,0xA6),fSET_cursorX(19),fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,3),fSET_SYMVOL(frame_high,frame_low,0xA6),fSET_cursorX(19),fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,4),fSET_SYMVOL(frame_high,frame_low,0xA6),' ','o','n',':',fCALL_Widget_block(1),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,5),fSET_SYMVOL(frame_high,frame_low,0xA6),'o','f','f',':',fCALL_Widget_block(2),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,6),fSAVE_color_font,fSET_font_color(frame_high,frame_low),0x9E,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font, \
+		fSET_font_color(0xFF,0xFF), \
+		0,0,0 \
+}
+MATRIX_CODE_BLOCK_FRAME(Matrix_code_block,              0xF8,0x00, 0xFF,0xFF, 0x20,0x20,М,а,т,р,и,ц,я,0x20);
+MATRIX_CODE_BLOCK_FRAME(Matrix_code_block_english,      0xF8,0x00, 0xFF,0xFF, ' ',' ','M','a','t','r','i','x',' ',' ');
+MATRIX_CODE_BLOCK_FRAME(Matrix_code_block_grey,         0x84,0x10, 0x84,0x10, 0x20,0x20,М,а,т,р,и,ц,я,0x20);
+MATRIX_CODE_BLOCK_FRAME(Matrix_code_block_english_grey, 0x84,0x10, 0x84,0x10, ' ',' ','M','a','t','r','i','x',' ',' ');
 #define MATRIX_BUILD 0
 struct tft_widget
 w_matrix={
@@ -153,24 +159,28 @@ w_matrix_temp={
 
 /*--------------------------------- Widget Punch ------------------------------------------------*/
 
-const static uint8_t
-Punch_code_block[]={
-		//0
-		fSET_cursorXY(8,7),fSET_SYMVOL(0x04,0x00,0xA3),
-		fSAVE_background,fSET_background(0x04,0x00),0x20,0x20,П,у,а,н,с,о,н,0x20,fLOAD_background,
-		fSET_SYMVOL(0x04,0x00,0xA4),
-		// 1-3
-		fSET_cursorXY(8,8),fSET_SYMVOL(0x04,0x00,0xA6),fSET_cursorX(19),fSET_SYMVOL(0x04,0x00,0xA5),
-		fSET_cursorXY(8,9),fSET_SYMVOL(0x04,0x00,0xA6),fSET_cursorX(19),fSET_SYMVOL(0x04,0x00,0xA5),
-		fSET_cursorXY(8,10),fSET_SYMVOL(0x04,0x00,0xA6),fSET_cursorX(19),fSET_SYMVOL(0x04,0x00,0xA5),
-		// 4
-		fSET_cursorXY(8,11),fSET_SYMVOL(0x04,0x00,0xA6),' ','o','n',':',fCALL_Widget_block(5),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(0x04,0x00,0xA5),
-        // 5
-		fSET_cursorXY(8,12),fSET_SYMVOL(0x04,0x00,0xA6),'o','f','f',':',fCALL_Widget_block(6),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(0x04,0x00,0xA5),
-		// 6
-		fSET_cursorXY(8,13),fSAVE_color_font,fSET_font_color(0x04,0x00),0x9E,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font,
-		0,0,0
-};
+/* the frame is a macro: the same in both languages, only the title differs (language table in panel.c) */
+/* colours as arguments: the grey variant is shown while there is no temperature (frame_state_select in panel.c) */
+#define PUNCH_CODE_BLOCK_FRAME(block_name, frame_high, frame_low, text_high, text_low, ...) \
+const static uint8_t block_name[]={ \
+		fSET_font_color(0xFF,0xFF), \
+		fSET_cursorXY(8,7),fSET_SYMVOL(frame_high,frame_low,0xA3), \
+		fSAVE_background,fSET_background(frame_high,frame_low),__VA_ARGS__,fLOAD_background, \
+		fSET_SYMVOL(frame_high,frame_low,0xA4), \
+		fSET_font_color(text_high,text_low), \
+		fSET_cursorXY(8,8),fSET_SYMVOL(frame_high,frame_low,0xA6),fSET_cursorX(19),fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,9),fSET_SYMVOL(frame_high,frame_low,0xA6),fSET_cursorX(19),fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,10),fSET_SYMVOL(frame_high,frame_low,0xA6),fSET_cursorX(19),fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,11),fSET_SYMVOL(frame_high,frame_low,0xA6),' ','o','n',':',fCALL_Widget_block(5),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,12),fSET_SYMVOL(frame_high,frame_low,0xA6),'o','f','f',':',fCALL_Widget_block(6),fSET_cursorX(17),0xad,0xd1,fSET_SYMVOL(frame_high,frame_low,0xA5), \
+		fSET_cursorXY(8,13),fSAVE_color_font,fSET_font_color(frame_high,frame_low),0x9E,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font, \
+		fSET_font_color(0xFF,0xFF), \
+		0,0,0 \
+}
+PUNCH_CODE_BLOCK_FRAME(Punch_code_block,              0x04,0x00, 0xFF,0xFF, 0x20,0x20,П,у,а,н,с,о,н,0x20);
+PUNCH_CODE_BLOCK_FRAME(Punch_code_block_english,      0x04,0x00, 0xFF,0xFF, ' ',' ','P','u','n','c','h',' ',' ',' ');
+PUNCH_CODE_BLOCK_FRAME(Punch_code_block_grey,         0x84,0x10, 0x84,0x10, 0x20,0x20,П,у,а,н,с,о,н,0x20);
+PUNCH_CODE_BLOCK_FRAME(Punch_code_block_english_grey, 0x84,0x10, 0x84,0x10, ' ',' ','P','u','n','c','h',' ',' ',' ');
 #define PUNCH_BUILD 4
 struct tft_widget
 w_punch={
@@ -241,20 +251,20 @@ w_punch_temp={
 
 /*-------------------------------------  Widget COUNTER ------------------------------------------------*/
 
-const static uint8_t
-Pr_Counter_code_block[]={
-		//1
-		fSET_cursorXY(0,14),fSET_SYMVOL(0x00,0x1F,0xA3),
-		fSAVE_background,fSET_background(0x00,0x1F),0x20,0x20,0x20,0x20,0x20,В,и,р,о,б,'i',в,0x20,0x20,0x20,0x20,0x20,0x20,fLOAD_background,
-		fSET_SYMVOL(0x00,0x1f,0xA4),
-		//2
-		fSET_cursorXY(0,15),fSET_SYMVOL(0x00,0x1f,0xA6),fSET_cursorX(19),fSET_SYMVOL(0x00,0x1f,0xA5),
-		//2
-		fSET_cursorXY(0,16),fSET_SYMVOL(0x00,0x1f,0xA6),fSET_cursorX(19),fSET_SYMVOL(0x00,0x1f,0xA5),
-		fSET_cursorXY(0,17),fSAVE_color_font,fSET_font_color(0x00,0x1f),
-		0x9E,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font,
-		0,0,0
-};
+/* the frame is a macro: the same in both languages, only the title differs (language table in panel.c) */
+#define PR_COUNTER_CODE_BLOCK_FRAME(block_name, ...) \
+const static uint8_t block_name[]={ \
+		fSET_cursorXY(0,14),fSET_SYMVOL(0x00,0x1F,0xA3), \
+		fSAVE_background,fSET_background(0x00,0x1F),__VA_ARGS__,fLOAD_background, \
+		fSET_SYMVOL(0x00,0x1f,0xA4), \
+		fSET_cursorXY(0,15),fSET_SYMVOL(0x00,0x1f,0xA6),fSET_cursorX(19),fSET_SYMVOL(0x00,0x1f,0xA5), \
+		fSET_cursorXY(0,16),fSET_SYMVOL(0x00,0x1f,0xA6),fSET_cursorX(19),fSET_SYMVOL(0x00,0x1f,0xA5), \
+		fSET_cursorXY(0,17),fSAVE_color_font,fSET_font_color(0x00,0x1f), \
+		0x9E,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font, \
+		0,0,0 \
+}
+PR_COUNTER_CODE_BLOCK_FRAME(Pr_Counter_code_block, 0x20,0x20,0x20,0x20,0x20,В,и,р,о,б,'i',в,0x20,0x20,0x20,0x20,0x20,0x20);
+PR_COUNTER_CODE_BLOCK_FRAME(Pr_Counter_code_block_english, ' ',' ',' ',' ',' ','P','r','o','d','u','c','t','s',' ',' ',' ',' ',' ');
 #define COUNTER_BUILD 8
 struct tft_widget
 w_product_counter={
@@ -303,30 +313,29 @@ w_counter_data ={
 /*--------------------------------- Widget Info ------------------------------------------------*/
 
 
-const static uint8_t info_code_block[]={
-
-		//0
-		fSET_cursorXY(1,0),fSET_SYMVOL(0xEB,0xC0,0xA3),
-		fSAVE_background,fSET_background(0xEB,0xC0),'I',н,ф,о,fLOAD_background,
-		fSET_SYMVOL(0xEB,0xC0,0xA4),
-		// 1-3
-		fSET_cursorXY(1,1),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,2),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,3),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,4),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,5),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,6),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,7),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,8),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,9),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,10),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,11),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		fSET_cursorXY(1,12),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5),
-		// 4
-		fSET_cursorXY(1,13),fSAVE_color_font,fSET_font_color(0xEB,0xC0),0x9E,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font,
-		0,0,0
-
-};
+/* the frame is a macro: the same in both languages, only the title differs (language table in panel.c) */
+#define INFO_CODE_BLOCK_FRAME(block_name, ...) \
+const static uint8_t block_name[]={ \
+		fSET_cursorXY(1,0),fSET_SYMVOL(0xEB,0xC0,0xA3), \
+		fSAVE_background,fSET_background(0xEB,0xC0),__VA_ARGS__,fLOAD_background, \
+		fSET_SYMVOL(0xEB,0xC0,0xA4), \
+		fSET_cursorXY(1,1),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,2),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,3),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,4),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,5),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,6),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,7),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,8),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,9),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,10),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,11),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,12),fSET_SYMVOL(0xEB,0xC0,0xA6),fSET_cursorX(6),fSET_SYMVOL(0xEB,0xC0,0xA5), \
+		fSET_cursorXY(1,13),fSAVE_color_font,fSET_font_color(0xEB,0xC0),0x9E,0x9C,0x9C,0x9C,0x9C,0x9d,fLOAD_color_font, \
+		0,0,0 \
+}
+INFO_CODE_BLOCK_FRAME(info_code_block, 'I',н,ф,о);
+INFO_CODE_BLOCK_FRAME(info_code_block_english, 'I','n','f','o');
 #define INFO_BUILD 10
 struct tft_widget
 w_info_block={
@@ -346,8 +355,8 @@ const static uint8_t
 screen1_menu_code[]={
 		//1
 		fSET_cursorXY(0,19),fSAVE_background,fSET_background(0x01,0x28),
-		// " OK Меню  ↑Term ↓CAN": the three keys and what they open (0x98 up arrow, 0x97 down arrow)
-		0x20,'O','K',0x20,М,е,н,ю,0x20,0x20,0x98,'T','e','r','m',0x20,0x97,'C','A','N',fLOAD_background,
+		// " OK Меню  ↑Term ↓can": the three keys and what they open (0x98 up arrow, 0x97 down arrow)
+		0x20,'O','K',0x20,М,е,н,ю,0x20,0x20,0x98,'T','e','r','m',0x20,0x97,'c','a','n',fLOAD_background,
 		0,0,0
 };
 #define MENU_BUILD 11
@@ -525,7 +534,7 @@ struct tft_window Sensor_win={
 };
 static uint8_t
 screen1_ERR_off[]={fSET_cursorXY(0,0),fSET_font_color(0x84,0x10),0x3F,0,0},
-screen1_ERR_on[] __attribute__((unused)) ={fSET_cursorXY(0,0),fSET_font_color(0xFF,0xE0),0x3F,0,0};   // pair for screen1_ERR_off, no widget uses it yet
+screen1_ERR_on[]={fSET_cursorXY(0,0),fSET_font_color(0xFF,0xE0),0x3F,0,0};   // yellow: flood on the bus (panel.c, can_flood_report)
 
 struct simple_txt n1_sensor={
 
@@ -668,6 +677,7 @@ w_gmenu={
 
 #define MENU_D200 1
 const static uint8_t MENU_strD200[]={fSET_cursorXY(0,2),' ',Т,а,р,'i',л,к,а,' ','D','2','0','0',' ',' ',' ',' ',' ',' ',' ',0,0};// Plate D200
+const static uint8_t MENU_strD200_english[]={fSET_cursorXY(0,2),' ','P','l','a','t','e',' ','D','2','0','0',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_strD200={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -679,6 +689,7 @@ struct tft_widget w_strD200={
 
 #define MENU_D275 2
 const static uint8_t MENU_strD275[]={fSET_cursorXY(0,3),' ',Т,а,р,'i',л,к,а,' ','D','2','7','5',' ',' ',' ',' ',' ',' ',' ',0,0};// Plate D200
+const static uint8_t MENU_strD275_english[]={fSET_cursorXY(0,3),' ','P','l','a','t','e',' ','D','2','7','5',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_strD275={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -689,6 +700,7 @@ struct tft_widget w_strD275={
 };
 #define MENU_D300 3
 const static uint8_t MENU_strD300[]={fSET_cursorXY(0,4),' ',Т,а,р,'i',л,к,а,' ','D','3','0','0',' ',' ',' ',' ',' ',' ',' ',0,0};// Plate D200
+const static uint8_t MENU_strD300_english[]={fSET_cursorXY(0,4),' ','P','l','a','t','e',' ','D','3','0','0',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_strD300={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -700,6 +712,7 @@ struct tft_widget w_strD300={
 
 #define MENU_D370 4
 const static uint8_t MENU_strD370[]={fSET_cursorXY(0,5),' ',Т,а,р,'i',л,к,а,' ','D','3','7','0',' ',' ',' ',' ',' ',' ',' ',0,0};// Plate D200
+const static uint8_t MENU_strD370_english[]={fSET_cursorXY(0,5),' ','P','l','a','t','e',' ','D','3','7','0',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_strD370={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -711,6 +724,7 @@ struct tft_widget w_strD370={
 
 #define MENU_R220 5
 const static uint8_t MENU_strR220[]={fSET_cursorXY(0,6),' ',Т,а,р,'i',л,к,а,' ','R','2','2','0','|','R','1','4','4',' ',' ',0,0};// Plate D200
+const static uint8_t MENU_strR220_english[]={fSET_cursorXY(0,6),' ','P','l','a','t','e',' ','R','2','2','0','|','R','1','4','4',' ',' ',' ',' ',0,0};
 struct tft_widget w_strR220={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -721,6 +735,7 @@ struct tft_widget w_strR220={
 };
 #define MENU_L200x140 6
 const static uint8_t MENU_str200X140[]={fSET_cursorXY(0,7),' ',Т,а,р,'i',л,к,а,' ','2','0','0','x','1','4','0',' ',' ',' ',' ',0,0};// 200x140
+const static uint8_t MENU_str200X140_english[]={fSET_cursorXY(0,7),' ','P','l','a','t','e',' ','2','0','0','x','1','4','0',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_str200x140={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -732,6 +747,7 @@ struct tft_widget w_str200x140={
 
 #define MENU_MANUAL 7
 const static uint8_t MENU_manual[]={fSET_cursorXY(0,8),' ',Н,а,л,а,ш,т,о,в,а,н,и,й,' ',' ',' ',' ',' ',' ',' ',0,0};// Custom
+const static uint8_t MENU_manual_english[]={fSET_cursorXY(0,8),' ','C','u','s','t','o','m',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_strManual={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -746,6 +762,7 @@ struct tft_widget w_strManual={
  * "Зберегти та вийти" or "Вийти", so a stray OK does not close it. */
 #define MENU_SETTINGS_MANUAL 8
 const static uint8_t MENU_settings_manual[]={fSET_cursorXY(0,12),' ',Н,а,л,а,ш,т,о,в,а,н,и,й,' ',р,е,ж,и,м,0,0};// Custom mode settings
+const static uint8_t MENU_settings_manual_english[]={fSET_cursorXY(0,12),' ','C','u','s','t','o','m',' ','m','o','d','e',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_settings_manual={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -757,6 +774,7 @@ struct tft_widget w_settings_manual={
 
 #define MENU_SETTINGS_THERMOCOUPLE 9
 const static uint8_t MENU_settings_thermocouple[]={fSET_cursorXY(0,13),' ',К,о,р,е,к,ц,'i',я,' ',т,е,р,м,о,п,а,р,' ',0,0};// Thermocouple correction (to do)
+const static uint8_t MENU_settings_thermocouple_english[]={fSET_cursorXY(0,13),' ','T','h','e','r','m','o','c','o','u','p','l','e',' ','c','o','r','r','.',' ',0,0};
 struct tft_widget w_settings_thermocouple={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -768,6 +786,7 @@ struct tft_widget w_settings_thermocouple={
 
 #define MENU_SETTINGS_CAN 10
 const static uint8_t MENU_settings_can[]={fSET_cursorXY(0,14),' ','C','A','N',' ',п,а,н,е,л,'i',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};// CAN of the panel (to do)
+const static uint8_t MENU_settings_can_english[]={fSET_cursorXY(0,14),' ','C','A','N',' ','o','f',' ','t','h','e',' ','p','a','n','e','l',' ',' ',' ',0,0};
 struct tft_widget w_settings_can={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -777,8 +796,45 @@ struct tft_widget w_settings_can={
 	.func = widget_txt_simple,
 };
 
-#define MENU_SAVE_EXIT 11
+#define MENU_SETTINGS_CAN_OUTPUTS 11
+const static uint8_t MENU_settings_can_outputs[]={fSET_cursorXY(0,15),' ','C','A','N',' ',в,и,х,о,д,и,' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};// CAN outputs of the PLC commanded by the panel
+const static uint8_t MENU_settings_can_outputs_english[]={fSET_cursorXY(0,15),' ','C','A','N',' ','o','u','t','p','u','t','s',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
+struct tft_widget w_settings_can_outputs={
+	.status = 0x01,
+	.window = &Screen_gwin,
+	.text_block = NULL,
+	.code_block = MENU_settings_can_outputs,
+	.data = NULL,
+	.func = widget_txt_simple,
+};
+
+#define MENU_SETTINGS_SDO 12
+const static uint8_t MENU_settings_sdo[]={fSET_cursorXY(0,16),' ','S','D','O',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};// SDO: answer while the machine works
+struct tft_widget w_settings_sdo={
+	.status = 0x01,
+	.window = &Screen_gwin,
+	.text_block = NULL,
+	.code_block = MENU_settings_sdo,
+	.data = NULL,
+	.func = widget_txt_simple,
+};
+
+#define MENU_LANGUAGE 13
+// the same text in both languages, so it can be found by anyone; the end shows the language chosen
+const static uint8_t MENU_language[]={fSET_cursorXY(0,17),' ',М,о,в,а,' ','/',' ','L','a','n','g','u','a','g','e',' ',' ','U','A',0,0};
+const static uint8_t MENU_language_english[]={fSET_cursorXY(0,17),' ',М,о,в,а,' ','/',' ','L','a','n','g','u','a','g','e',' ',' ','E','N',0,0};
+struct tft_widget w_language={
+	.status = 0x01,
+	.window = &Screen_gwin,
+	.text_block = NULL,
+	.code_block = MENU_language,
+	.data = NULL,
+	.func = widget_txt_simple,
+};
+
+#define MENU_SAVE_EXIT 14
 const static uint8_t MENU_save_exit[]={fSET_cursorXY(0,18),' ',З,б,е,р,е,г,т,и,' ',т,а,' ',в,и,й,т,и,' ',' ',0,0};//Save and exit
+const static uint8_t MENU_save_exit_english[]={fSET_cursorXY(0,18),' ','S','a','v','e',' ','a','n','d',' ','e','x','i','t',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_save_exit={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -787,8 +843,9 @@ struct tft_widget w_save_exit={
 	.data = NULL,
 	.func = widget_txt_simple,
 };
-#define MENU_EXIT 12
+#define MENU_EXIT 15
 const static uint8_t MENU_exit[]={fSET_cursorXY(0,19),' ',В,и,й,т,и,' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};//Exit
+const static uint8_t MENU_exit_english[]={fSET_cursorXY(0,19),' ','E','x','i','t',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',0,0};
 struct tft_widget w_exit={
 	.status = 0x01,
 	.window = &Screen_gwin,
@@ -811,12 +868,15 @@ static struct tft_widget* const Screen_gwidgets[]={
 		&w_settings_manual,       // MENU_SETTINGS_MANUAL
 		&w_settings_thermocouple, // MENU_SETTINGS_THERMOCOUPLE
 		&w_settings_can,          // MENU_SETTINGS_CAN
+		&w_settings_can_outputs,  // MENU_SETTINGS_CAN_OUTPUTS
+		&w_settings_sdo,          // MENU_SETTINGS_SDO
+		&w_language,              // MENU_LANGUAGE
 		&w_save_exit,             // MENU_SAVE_EXIT
 		&w_exit,                  // MENU_EXIT
 
 };
 
-uint8_t screen_gbuild[]={0,1,2,3,4,5,6,7,8,9,10,11,12};
+uint8_t screen_gbuild[]={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
 uint8_t screen_gdynamic[]={0};
 void Screen_gkeys(struct TFT_panel* tft);
 const struct tft_screen
@@ -874,6 +934,30 @@ screen_view_can_page[]={
 		fLOAD_background,
 		fCALL_Widget_block(VIEW_CAN_SCROLL_ON_WIDGET),
 		0,0};
+const static uint8_t
+screen_view_can_page_english[]={
+		fSET_cursorXY(0,0),fSAVE_background,fSET_background(0x01,0x28),
+		' ','C','A','N',' ','R','X',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',
+		fLOAD_background,
+		fSET_cursorXY(0,19),fSAVE_background,fSET_background(0x01,0x28),
+		' ','O','K',' ',' ','E','x','i','t',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',
+		fLOAD_background,
+		fCALL_Widget_block(VIEW_CAN_SCROLL_ON_WIDGET),
+		0,0};
+const static
+uint8_t MENU_general_english[]={
+		fSET_font18pt,fSAVE_background,fSET_background(0x04,0x00),
+		fSET_cursorXY(0,0) ,' ','M','a','c','h','i','n','e',' ','p','r','o','g','r','a','m',' ',' ',' ',' ',
+		fSET_cursorXY(0,10),' ','S','e','t','t','i','n','g','s',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',
+		fLOAD_background,
+		0,0,0
+};
+const static uint8_t
+screen1_menu_code_english[]={
+		fSET_cursorXY(0,19),fSAVE_background,fSET_background(0x01,0x28),
+		0x20,'O','K',0x20,'M','e','n','u',0x20,0x20,0x98,'T','e','r','m',0x20,0x97,'c','a','n',fLOAD_background,
+		0,0,0
+};
 
 const static uint8_t screen_view_can_scroll_on[] ={fSCROLL_ON,0,0};    // window View_can_win
 const static uint8_t screen_view_can_scroll_off[]={fSCROLL_OFF,0,0};
@@ -1032,6 +1116,16 @@ screen_terminal_page[]={
 		fLOAD_background,
 		fCALL_Widget_block(TERMINAL_SCROLL_ON_WIDGET),
 		0,0};
+const static uint8_t
+screen_terminal_page_english[]={
+		fSET_cursorXY(0,0),fSAVE_background,fSET_background(0x01,0x28),
+		' ','T','e','r','m','i','n','a','l',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',
+		fLOAD_background,
+		fSET_cursorXY(0,19),fSAVE_background,fSET_background(0x01,0x28),
+		' ','O','K',' ',' ','E','x','i','t',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',
+		fLOAD_background,
+		fCALL_Widget_block(TERMINAL_SCROLL_ON_WIDGET),
+		0,0};
 
 struct tft_widget w_terminal_page={ .status = 0x01, .window = &View_can_full_win, .text_block = NULL,
 		.code_block = screen_terminal_page, .data = NULL, .func = NULL };
@@ -1093,6 +1187,7 @@ const struct tft_screen name={ \
 
 // 1. custom mode
 const static uint8_t screen_manual_page[]=SETTINGS_TITLE(' ',Н,а,л,а,ш,т,о,в,а,н,и,й,' ',р,е,ж,и,м,' ');
+const static uint8_t screen_manual_page_english[]=SETTINGS_TITLE(' ','C','u','s','t','o','m',' ','m','o','d','e',' ',' ',' ',' ',' ',' ',' ',' ');
 struct tft_widget w_manual_page={ .status = 0x01, .window = &Screen_settings_win, .text_block = NULL,
 		.code_block = screen_manual_page, .data = NULL, .func = NULL };
 static struct tft_widget* const Screen_manual_widgets[]={ &w_manual_page };
@@ -1100,6 +1195,7 @@ SETTINGS_SCREEN(Screen_manual, w_manual_page, Screen_manual_widgets);
 
 // 2. thermocouple correction
 const static uint8_t screen_correction_page[]=SETTINGS_TITLE(' ',К,о,р,е,к,ц,'i',я,' ',т,е,р,м,о,п,а,р,' ',' ');
+const static uint8_t screen_correction_page_english[]=SETTINGS_TITLE(' ','T','h','e','r','m','o','c','o','u','p','l','e',' ','c','o','r','r','.',' ');
 struct tft_widget w_correction_page={ .status = 0x01, .window = &Screen_settings_win, .text_block = NULL,
 		.code_block = screen_correction_page, .data = NULL, .func = NULL };
 static struct tft_widget* const Screen_correction_widgets[]={ &w_correction_page };
@@ -1107,10 +1203,26 @@ SETTINGS_SCREEN(Screen_correction, w_correction_page, Screen_correction_widgets)
 
 // 3. CAN of the panel
 const static uint8_t screen_can_settings_page[]=SETTINGS_TITLE(' ','C','A','N',' ',п,а,н,е,л,'i',' ',' ',' ',' ',' ',' ',' ',' ',' ');
+const static uint8_t screen_can_settings_page_english[]=SETTINGS_TITLE(' ','C','A','N',' ','o','f',' ','t','h','e',' ','p','a','n','e','l',' ',' ',' ');
 struct tft_widget w_can_settings_page={ .status = 0x01, .window = &Screen_settings_win, .text_block = NULL,
 		.code_block = screen_can_settings_page, .data = NULL, .func = NULL };
 static struct tft_widget* const Screen_can_settings_widgets[]={ &w_can_settings_page };
 SETTINGS_SCREEN(Screen_can_settings, w_can_settings_page, Screen_can_settings_widgets);
+
+// 4. CAN outputs: where the panel sends the commands for the heaters and the cylinder relay
+const static uint8_t screen_can_outputs_page[]=SETTINGS_TITLE(' ','C','A','N',' ',в,и,х,о,д,и,' ',' ',' ',' ',' ',' ',' ',' ',' ');
+const static uint8_t screen_can_outputs_page_english[]=SETTINGS_TITLE(' ','C','A','N',' ','o','u','t','p','u','t','s',' ',' ',' ',' ',' ',' ',' ',' ');
+struct tft_widget w_can_outputs_page={ .status = 0x01, .window = &Screen_settings_win, .text_block = NULL,
+		.code_block = screen_can_outputs_page, .data = NULL, .func = NULL };
+static struct tft_widget* const Screen_can_outputs_widgets[]={ &w_can_outputs_page };
+SETTINGS_SCREEN(Screen_can_outputs, w_can_outputs_page, Screen_can_outputs_widgets);
+
+// 5. SDO: how the panel answers SDO requests while the machine works (in the setup mode always)
+const static uint8_t screen_sdo_page[]=SETTINGS_TITLE(' ','S','D','O',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ');
+struct tft_widget w_sdo_page={ .status = 0x01, .window = &Screen_settings_win, .text_block = NULL,
+		.code_block = screen_sdo_page, .data = NULL, .func = NULL };
+static struct tft_widget* const Screen_sdo_widgets[]={ &w_sdo_page };
+SETTINGS_SCREEN(Screen_sdo, w_sdo_page, Screen_sdo_widgets);
 
 
 

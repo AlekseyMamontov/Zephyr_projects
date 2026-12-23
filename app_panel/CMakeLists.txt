@@ -5,5 +5,5 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(can_tft_panel)
-target_sources(app PRIVATE src/main.c src/panel.c src/terminal.c)
+target_sources(app PRIVATE src/main.c src/panel.c src/terminal.c src/canopen_sdo.c)
 target_include_directories(app PRIVATE src/ui)

@@ -138,6 +138,7 @@ void panel_can_reconfigure(void){
 }
 
 extern uint32_t panel_early_init(void);
+extern void panel_settings_storage_set(struct nvs_fs* storage);
 extern void panel_relay_tick(void);
 extern void panel_keys_tick(void);
 extern int panel_main(void);
@@ -184,9 +185,19 @@ static void keys_cb(struct k_timer *t){ panel_keys_tick(); }     /* 5 ms,   was 
 int main(void){
 	struct flash_pages_info info;
 
-	/* Panel GPIO and default settings; the node address and CAN speed come from the settings */
+	microcontroller_information_print();         // first terminal lines: Zephyr, MCU, UID
+
+	/* NVS first: the saved settings (node address, CAN speed, sources) are needed before CAN starts */
+	nvs.flash_device = DEVICE_DT_GET(DT_MTD_FROM_FIXED_PARTITION(DT_NODELABEL(storage_partition)));
+	nvs.offset = DT_REG_ADDR(DT_NODELABEL(storage_partition));
+	flash_get_page_info_by_offs(nvs.flash_device, nvs.offset, &info);
+	nvs.sector_size = info.size; nvs.sector_count = 2;
+	int nvs_result = nvs_mount(&nvs);
+	if(nvs_result == 0) panel_settings_storage_set(&nvs);
+	else printk("NVS     mount failed (%d)\n", nvs_result);   // only a problem is worth a line
+
+	/* Panel GPIO, default settings, then the saved ones; the node address and CAN speed come from the settings */
 	uint32_t bitrate = panel_early_init();
-	microcontroller_information_print();
 
 	/* CAN: bit rate and filters instead of bxCAN registers */
 	can_set_bitrate(can_dev, bitrate);
@@ -200,14 +211,6 @@ int main(void){
 	struct wdt_timeout_cfg wc = { .window.max = 2000, .flags = WDT_FLAG_RESET_SOC };
 	wdt_channel = wdt_install_timeout(wdt, &wc);
 	wdt_setup(wdt, WDT_OPT_PAUSE_HALTED_BY_DBG);
-
-	/* NVS: storage_partition (settings are not read or written yet) */
-	nvs.flash_device = DEVICE_DT_GET(DT_MTD_FROM_FIXED_PARTITION(DT_NODELABEL(storage_partition)));
-	nvs.offset = DT_REG_ADDR(DT_NODELABEL(storage_partition));
-	flash_get_page_info_by_offs(nvs.flash_device, nvs.offset, &info);
-	nvs.sector_size = info.size; nvs.sector_count = 2;
-	int nvs_result = nvs_mount(&nvs);
-	if(nvs_result != 0) printk("NVS     mount failed (%d)\n", nvs_result);   // only a problem is worth a line
 
 	/* timers: relay delay and key polling */
 	k_timer_init(&relay_timer, relay_cb, NULL);
