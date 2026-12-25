@@ -8,6 +8,9 @@
  * reads a response of unknown length (1..8 bytes), no data is written to the
  * device. The bus is listened to first: with another commander on it a scan
  * would only disturb the traffic.
+ *
+ * With -P every node address (NAD) is asked for its LIN Product Identification
+ * as well: service ReadByIdentifier in 0x3C / 0x3D (LIN 2.2A 4.2.6.1).
  */
 
 #include <endian.h>
@@ -32,9 +35,24 @@
 #define DEFAULT_PASS_COUNT              3U
 #define MAXIMUM_PASS_COUNT              100U
 
+/*
+ * ReadByIdentifier (LIN 2.2A 4.2.6.1). NAD 0x00 is go-to-sleep, 0x7E functional
+ * and 0x7F broadcast: all nodes would answer at once.
+ */
+#define FIRST_NODE_ADDRESS              0x01U
+#define LAST_NODE_ADDRESS               0x7DU
+#define NODE_ADDRESS_COUNT              (LAST_NODE_ADDRESS + 1U)
+#define SLAVE_RESPONSE                  0x3DU
+#define SERVICE_READ_BY_IDENTIFIER      0xB2U
+#define SERVICE_POSITIVE_RESPONSE       0xF2U /* 0xB2 + 0x40 */
+#define SERVICE_NEGATIVE_RESPONSE       0x7FU
+/* P2_min: time a node gets to prepare its response (LIN 2.2A 5.6, 9.2.2) */
+#define RESPONSE_PREPARE_MILLISECONDS   50U
+
 struct program_options {
 	bool list_adapters;
 	bool skip_listening;
+	bool read_product_identification;
 	unsigned int adapter_index;
 	uint8_t channel;
 	uint32_t bitrate;
@@ -53,6 +71,28 @@ struct scan_result {
 	uint8_t error_length;           /* length of the last response with an error */
 };
 
+/* Answer of a node address to ReadByIdentifier 0 */
+enum node_answer {
+	NODE_SILENT = 0,
+	NODE_IDENTIFIED, /* data holds the product identification */
+	NODE_REFUSED,    /* negative response: the node is there */
+	NODE_OTHER,      /* a response of this node, but not to this request */
+	NODE_ERROR,      /* error in the response, maybe two nodes with one address */
+};
+
+struct node_result {
+	enum node_answer answer;
+	uint8_t data[8];
+};
+
+/* Takes over one report of the adapter */
+typedef void (*report_handler_t)(void *context, const lin_usb_host_frame_t *frame);
+
+struct node_scan {
+	struct node_result nodes[NODE_ADDRESS_COUNT];
+	uint8_t asked_address; /* of the last request, 0 = it was not transmitted */
+};
+
 static volatile sig_atomic_t stop_requested;
 
 static void handle_stop_signal(int signal_number)
@@ -67,7 +107,8 @@ static void print_usage(const char *program_name)
 		"Usage: %s [options]\n"
 		"\n"
 		"Find the frame identifiers a LIN device answers. The adapter sends only\n"
-		"headers, as the commander of the bus; no data is written to the device.\n"
+		"headers, as the commander of the bus; no data is written to the device\n"
+		"(-P sends read requests).\n"
 		"\n"
 		"  -l          list the connected LIN adapters and exit\n"
 		"  -a INDEX    adapter index from -l (default 0)\n"
@@ -75,10 +116,12 @@ static void print_usage(const char *program_name)
 		"  -b BITRATE  bus bitrate in bit/s (default 19200)\n"
 		"  -i ID[-ID]  identifiers to scan, in hex (default 00-3B)\n"
 		"  -n COUNT    how many times to ask each identifier (default %u)\n"
+		"  -P          also ask the node addresses 01-7D for the product\n"
+		"              identification (sends diagnostic requests, frame 3C)\n"
 		"  -F          do not listen for another commander before the scan\n"
 		"  -h          this help\n"
 		"\n"
-		"The exit code is 0 when at least one identifier was answered.\n",
+		"The exit code is 0 when at least one identifier or node answered.\n",
 		program_name, DEFAULT_PASS_COUNT);
 }
 
@@ -115,7 +158,7 @@ static int parse_options(int argument_count, char **arguments, struct program_op
 	options->pass_count = DEFAULT_PASS_COUNT;
 	options->last_identifier = LAST_SIGNAL_IDENTIFIER;
 
-	while ((option = getopt(argument_count, arguments, "la:c:b:i:n:Fh")) != -1) {
+	while ((option = getopt(argument_count, arguments, "la:c:b:i:n:PFh")) != -1) {
 		switch (option) {
 		case 'l':
 			options->list_adapters = true;
@@ -145,6 +188,9 @@ static int parse_options(int argument_count, char **arguments, struct program_op
 				fprintf(stderr, "linscan: count must be 1..%u\n", MAXIMUM_PASS_COUNT);
 				return -1;
 			}
+			break;
+		case 'P':
+			options->read_product_identification = true;
 			break;
 		case 'F':
 			options->skip_listening = true;
@@ -227,10 +273,23 @@ static void store_report(struct scan_result *result, const lin_usb_host_frame_t 
 	memcpy(result->data, frame->data, length);
 }
 
-/* Ask every identifier of the list once: one schedule table, run once */
-static int scan_table(struct lin_adapter *adapter, const struct program_options *options,
-		      uint8_t lin_version, const uint8_t *identifiers, unsigned int count,
-		      struct scan_result *results)
+static void store_scan_report(void *context, const lin_usb_host_frame_t *frame)
+{
+	struct scan_result *results = context;
+	uint8_t identifier = frame->lin_id & LIN_IDENTIFIER_MASK;
+
+	if (identifier < IDENTIFIER_COUNT) {
+		store_report(&results[identifier], frame);
+	}
+}
+
+/*
+ * Run a schedule table once: upload it, start it and stop it after the report of
+ * the last slot. The slot of the last entry is made long, so nothing is sent twice.
+ */
+static int run_table_once(struct lin_adapter *adapter, const struct program_options *options,
+			  uint8_t lin_version, lin_usb_schedule_entry_t *entries,
+			  unsigned int count, report_handler_t handle_report, void *context)
 {
 	unsigned int reported = 0;
 	unsigned int quiet_milliseconds = 0;
@@ -243,16 +302,10 @@ static int scan_table(struct lin_adapter *adapter, const struct program_options 
 		return -1;
 	}
 
+	entries[count - 1U].period_ms = htole16(LAST_SLOT_MILLISECONDS);
 	for (unsigned int index = 0; index < count; index++) {
-		lin_usb_schedule_entry_t entry = {
-			.lin_id = identifiers[index],
-			.direction = LIN_USB_DIRECTION_SUBSCRIBER_AUTO_LENGTH,
-			.period_ms = htole16(index + 1U < count ? slot_milliseconds(options->bitrate)
-								: LAST_SLOT_MILLISECONDS),
-		};
-
-		if (lin_channel_set_entry(adapter, options->channel, (uint8_t)index, &entry,
-					  "linscan") != 0) {
+		if (lin_channel_set_entry(adapter, options->channel, (uint8_t)index,
+					  &entries[index], "linscan") != 0) {
 			return -1;
 		}
 	}
@@ -264,7 +317,6 @@ static int scan_table(struct lin_adapter *adapter, const struct program_options 
 		lin_usb_host_frame_t frame;
 		int result = lin_channel_read_frame(adapter, options->channel, &frame,
 						    READ_TIMEOUT_MILLISECONDS);
-		uint8_t identifier;
 
 		if (result < 0) {
 			fprintf(stderr, "linscan: read failed: %s\n", libusb_strerror(result));
@@ -284,14 +336,30 @@ static int scan_table(struct lin_adapter *adapter, const struct program_options 
 
 		quiet_milliseconds = 0;
 		reported++;
-		identifier = frame.lin_id & LIN_IDENTIFIER_MASK;
-		if (identifier < IDENTIFIER_COUNT) {
-			store_report(&results[identifier], &frame);
-		}
+		handle_report(context, &frame);
 	}
 	lin_channel_stop(adapter, options->channel);
 
 	return 0;
+}
+
+/* Ask every identifier of the list once */
+static int scan_table(struct lin_adapter *adapter, const struct program_options *options,
+		      uint8_t lin_version, const uint8_t *identifiers, unsigned int count,
+		      struct scan_result *results)
+{
+	lin_usb_schedule_entry_t entries[IDENTIFIER_COUNT];
+
+	for (unsigned int index = 0; index < count; index++) {
+		entries[index] = (lin_usb_schedule_entry_t){
+			.lin_id = identifiers[index],
+			.direction = LIN_USB_DIRECTION_SUBSCRIBER_AUTO_LENGTH,
+			.period_ms = htole16(slot_milliseconds(options->bitrate)),
+		};
+	}
+
+	return run_table_once(adapter, options, lin_version, entries, count, store_scan_report,
+			      results);
 }
 
 /* Ask a list of identifiers, in as many tables as the adapter needs */
@@ -392,6 +460,132 @@ static unsigned int print_results(const struct program_options *options,
 	return found;
 }
 
+/* A request 0x3C names the asked address, the next 0x3D is the answer of it */
+static void store_node_report(void *context, const lin_usb_host_frame_t *frame)
+{
+	struct node_scan *scan = context;
+	uint8_t identifier = frame->lin_id & LIN_IDENTIFIER_MASK;
+	bool error = (frame->flags & LIN_USB_FRAME_FLAG_ERROR) != 0U;
+	struct node_result *node;
+
+	if (identifier == LIN_MASTER_REQUEST) {
+		scan->asked_address = error ? 0U : frame->data[0];
+		return;
+	}
+	if (identifier != SLAVE_RESPONSE || scan->asked_address == 0U ||
+	    scan->asked_address > LAST_NODE_ADDRESS ||
+	    (frame->flags & LIN_USB_FRAME_FLAG_RESPONDED) == 0U) {
+		return;
+	}
+
+	node = &scan->nodes[scan->asked_address];
+	scan->asked_address = 0U;
+	memcpy(node->data, frame->data, sizeof(node->data));
+
+	if (error || frame->dlc != 8U) {
+		node->answer = NODE_ERROR;
+	} else if (frame->data[0] != node - scan->nodes) {
+		/* Not the asked node: something answers every header 0x3D */
+		node->answer = NODE_SILENT;
+	} else if (frame->data[1] == 0x06U && frame->data[2] == SERVICE_POSITIVE_RESPONSE) {
+		node->answer = NODE_IDENTIFIED;
+	} else if (frame->data[1] == 0x03U && frame->data[2] == SERVICE_NEGATIVE_RESPONSE &&
+		   frame->data[3] == SERVICE_READ_BY_IDENTIFIER) {
+		node->answer = NODE_REFUSED;
+	} else {
+		node->answer = NODE_OTHER;
+	}
+}
+
+/* Ask every node address for its product identification, two slots per address */
+static int scan_nodes(struct lin_adapter *adapter, const struct program_options *options,
+		      unsigned int table_size, struct node_scan *scan)
+{
+	lin_usb_schedule_entry_t entries[64];
+	unsigned int entry_limit = table_size < 64U ? table_size & ~1U : 64U;
+	unsigned int response_slot = slot_milliseconds(options->bitrate);
+	unsigned int request_slot = response_slot + RESPONSE_PREPARE_MILLISECONDS;
+	unsigned int address = FIRST_NODE_ADDRESS;
+
+	if (entry_limit < 2U) {
+		fprintf(stderr, "linscan: the tables of the adapter are too short for -P\n");
+		return -1;
+	}
+	fprintf(stderr, "linscan: product identification of the nodes %02X-%02X, about %u s\n",
+		FIRST_NODE_ADDRESS, LAST_NODE_ADDRESS,
+		(LAST_NODE_ADDRESS * (request_slot + response_slot) + 999U) / 1000U);
+
+	while (address <= LAST_NODE_ADDRESS && !stop_requested) {
+		unsigned int count = 0;
+
+		while (count < entry_limit && address <= LAST_NODE_ADDRESS) {
+			/* Identifier 0, any supplier (0x7FFF) and any function (0xFFFF) */
+			entries[count++] = (lin_usb_schedule_entry_t){
+				.lin_id = LIN_MASTER_REQUEST,
+				.direction = LIN_USB_DIRECTION_PUBLISHER,
+				.dlc = 8U,
+				.data = {(uint8_t)address, 0x06U, SERVICE_READ_BY_IDENTIFIER,
+					 0x00U, 0xFFU, 0x7FU, 0xFFU, 0xFFU},
+				.period_ms = htole16((uint16_t)request_slot),
+			};
+			entries[count++] = (lin_usb_schedule_entry_t){
+				.lin_id = SLAVE_RESPONSE,
+				.direction = LIN_USB_DIRECTION_SUBSCRIBER,
+				.dlc = 8U,
+				.period_ms = htole16((uint16_t)response_slot),
+			};
+			address++;
+		}
+		scan->asked_address = 0U;
+		if (run_table_once(adapter, options, LIN_USB_VERSION_2_2A, entries, count,
+				   store_node_report, scan) != 0) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+static unsigned int print_nodes(const struct node_scan *scan)
+{
+	unsigned int found = 0;
+
+	for (unsigned int address = FIRST_NODE_ADDRESS; address <= LAST_NODE_ADDRESS; address++) {
+		const struct node_result *node = &scan->nodes[address];
+		const uint8_t *data = node->data;
+
+		if (node->answer == NODE_SILENT) {
+			continue;
+		}
+		if (found++ == 0U) {
+			printf("\n  NAD  SUPPLIER  FUNCTION  VARIANT\n");
+		}
+
+		printf("  %02X   ", address);
+		switch (node->answer) {
+		case NODE_IDENTIFIED:
+			printf("%04X      %04X      %02X\n", data[3] | data[4] << 8,
+			       data[5] | data[6] << 8, data[7]);
+			break;
+		case NODE_REFUSED:
+			printf("refused, error code %02X\n", data[4]);
+			break;
+		case NODE_ERROR:
+			printf("error in the response (two nodes with this address?)\n");
+			break;
+		default:
+			printf("other response:");
+			for (unsigned int index = 0; index < sizeof(node->data); index++) {
+				printf(" %02X", data[index]);
+			}
+			printf("\n");
+			break;
+		}
+	}
+
+	return found;
+}
+
 int main(int argument_count, char **arguments)
 {
 	static struct scan_result results[IDENTIFIER_COUNT];
@@ -399,7 +593,9 @@ int main(int argument_count, char **arguments)
 	struct lin_adapter adapter;
 	uint32_t features = 0U;
 	unsigned int table_size = 0U;
+	static struct node_scan node_scan;
 	unsigned int found;
+	unsigned int found_nodes = 0U;
 	int exit_code = EXIT_FAILURE;
 	int parsed = parse_options(argument_count, arguments, &options);
 
@@ -458,6 +654,22 @@ int main(int argument_count, char **arguments)
 	} else {
 		printf("%u identifier(s) answered%s\n", found,
 		       stop_requested ? ", the scan was interrupted" : "");
+	}
+
+	if (options.read_product_identification && !stop_requested) {
+		if (scan_nodes(&adapter, &options, table_size, &node_scan) != 0) {
+			goto cleanup;
+		}
+		found_nodes = print_nodes(&node_scan);
+		if (found_nodes == 0U) {
+			fprintf(stderr, "linscan: no node gave its product identification "
+					"(LIN 1.3 nodes do not have one)\n");
+		} else {
+			printf("%u node(s) answered%s\n", found_nodes,
+			       stop_requested ? ", the scan was interrupted" : "");
+		}
+	}
+	if (found != 0U || found_nodes != 0U) {
 		exit_code = EXIT_SUCCESS;
 	}
 

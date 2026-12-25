@@ -282,6 +282,7 @@ installed lin-utils. A window stays open after Ctrl+C, so `linctl sleep` and
 ```bash
 ./build/linscan                  # ask the identifiers 00-3B, three times each
 ./build/linscan -i 20-2F -n 10   # a part of them, ten times
+./build/linscan -P               # and the product identification of the nodes
 ```
 
 Finds the frames an unknown LIN device answers. The adapter is the commander and
@@ -299,12 +300,27 @@ sends only headers; no data is written to the device.
 | `-l`, `-a INDEX`, `-c CHANNEL`, `-b BITRATE` | as in linsend |
 | `-i ID[-ID]` | identifiers to scan, in hex (default 00-3B) |
 | `-n COUNT` | how many times to ask each identifier (default 3) |
+| `-P` | also ask the node addresses 01-7D for the product identification |
 | `-F` | do not listen for another commander before the scan |
 
 The bus is listened to for half a second first: if another commander sends
 headers, the scan does not start (use `lindump -T` there). A frame that the
 device only receives does not show up, because nobody answers its header. Needs
 the `frame-directions` feature.
+
+`-P` reads the LIN Product Identification (LIN 2.2A 4.2.1): which supplier made the
+node and which function it has. It takes about 10 s.
+
+```
+  NAD  SUPPLIER  FUNCTION  VARIANT
+  01   4617      1F00      03
+1 node(s) answered
+```
+
+Every node address (NAD) gets the request ReadByIdentifier 0 in frame 0x3C and answers
+in 0x3D (4.2.6.1). It is a read request, the node changes nothing. Without `-P` only
+headers are sent. The supplier numbers were assigned by the LIN Consortium, linscan
+does not know the names. LIN 1.3 nodes have no product identification.
 
 ## lininfo
 
