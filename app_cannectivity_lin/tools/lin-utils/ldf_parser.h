@@ -5,7 +5,7 @@
  * Minimal reader of LIN description files (LDF), shared by the lin-utils tools.
  *
  * Read: LIN_protocol_version, LIN_speed, Nodes, Signals (size, initial value,
- * publisher), Frames (identifier, publisher, length, signal offsets),
+ * publisher, subscribers), Frames (identifier, publisher, length, signal offsets),
  * Schedule_tables (frame name + delay; MasterReq / SlaveResp).
  * Skipped: every other section (diagnostics, encoding types, node attributes...).
  */
@@ -23,11 +23,16 @@
 #define LDF_MAXIMUM_FRAMES          64U
 #define LDF_MAXIMUM_FRAME_SIGNALS   64U
 #define LDF_MAXIMUM_TABLES          16U
+#define LDF_MAXIMUM_FRAME_GROUPS    32U
 #define LDF_MAXIMUM_TABLE_ENTRIES   64U
+
+/* Node set: bit 0 is the master, bit 1 + n is slaves[n] */
+#define LDF_MASTER_NODE_BIT 0U
 
 struct ldf_signal {
 	char name[LDF_MAXIMUM_NAME_LENGTH];
 	char publisher[LDF_MAXIMUM_NAME_LENGTH];
+	uint32_t subscriber_nodes;      /* nodes that receive the signal */
 	unsigned int size_bits;
 	bool initial_is_array;          /* byte array signal: initial_bytes[] */
 	uint64_t initial_value;         /* scalar signal */
@@ -41,10 +46,20 @@ struct ldf_frame {
 	uint8_t identifier;
 	uint8_t length;
 	uint8_t initial_data[8];        /* built from the initial values of the signals */
+	uint32_t subscriber_nodes;      /* nodes that subscribe to any of its signals */
+};
+
+enum ldf_entry_type {
+	LDF_ENTRY_FRAME,                /* frame of Frames, MasterReq or SlaveResp */
+	LDF_ENTRY_SPORADIC,             /* silent while no signal is updated */
+	LDF_ENTRY_EVENT_TRIGGERED,      /* not supported: needs collision resolving */
+	LDF_ENTRY_COMMAND,              /* not supported: AssignNAD {..} and others */
 };
 
 struct ldf_schedule_entry {
-	unsigned int frame_index;       /* index into ldf_file.frames */
+	enum ldf_entry_type type;
+	char name[LDF_MAXIMUM_NAME_LENGTH]; /* frame or command name */
+	unsigned int frame_index;       /* LDF_ENTRY_FRAME: index into ldf_file.frames */
 	uint16_t delay_milliseconds;
 };
 
@@ -52,6 +67,12 @@ struct ldf_schedule_table {
 	char name[LDF_MAXIMUM_NAME_LENGTH];
 	struct ldf_schedule_entry entries[LDF_MAXIMUM_TABLE_ENTRIES];
 	unsigned int entry_count;
+};
+
+/* Entry of Sporadic_frames or Event_triggered_frames */
+struct ldf_frame_group {
+	char name[LDF_MAXIMUM_NAME_LENGTH];
+	enum ldf_entry_type type;
 };
 
 struct ldf_file {
@@ -66,6 +87,8 @@ struct ldf_file {
 	unsigned int frame_count;
 	struct ldf_schedule_table tables[LDF_MAXIMUM_TABLES];
 	unsigned int table_count;
+	struct ldf_frame_group frame_groups[LDF_MAXIMUM_FRAME_GROUPS];
+	unsigned int frame_group_count;
 };
 
 /*
@@ -79,6 +102,10 @@ bool ldf_is_lin_1(const struct ldf_file *ldf);
 
 bool ldf_is_master(const struct ldf_file *ldf, const char *node_name);
 bool ldf_is_slave(const struct ldf_file *ldf, const char *node_name);
+
+/* true when the node subscribes to a signal of the frame (receives the frame) */
+bool ldf_node_subscribes_frame(const struct ldf_file *ldf, const struct ldf_frame *frame,
+			       const char *node_name);
 
 const struct ldf_frame *ldf_find_frame_by_identifier(const struct ldf_file *ldf,
 						     uint8_t identifier);

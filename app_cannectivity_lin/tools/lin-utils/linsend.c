@@ -9,6 +9,7 @@
  *   11#01.02.AA.BB   the same, dots are allowed between the bytes
  *   30#R8            request: the adapter sends header 0x30 and reads
  *                    8 bytes of response from a slave
+ *   30#R             request, response of unknown length (1..8 bytes)
  *   11#0102@20       any frame with @DELAY: its slot lasts DELAY ms
  *
  * Commander (default): the adapter is the LIN master. The frames become a
@@ -20,7 +21,9 @@
  *
  * From an LDF file (-f): -S TABLE runs a schedule table as master (frames of
  * the master with their initial signal values, frames of the slaves as
- * requests), -N NODE answers the frames of a slave node.
+ * requests), -N NODE answers the frames of a slave node and reads the
+ * frames it subscribes to. With -I the node is strict, as a LIN 2.x slave
+ * task: headers of other frames are ignored, not read and not shown.
  *
  * The lin_usb adapter has no one-shot send request: linsend uploads a
  * schedule table, starts it and stops it after the expected frames.
@@ -36,10 +39,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "frame_table.h"
 #include "ldf_parser.h"
 #include "lin_usb_host.h"
 
-#define MAXIMUM_FRAMES                 16U /* slots of one schedule table in the firmware */
+/*
+ * Frames linsend can collect: the whole LIN identifier space. The adapter
+ * reports how many slots one of its tables has (16 by default).
+ */
+#define MAXIMUM_FRAMES                 64U
 #define READ_TIMEOUT_MILLISECONDS      100U
 #define DEFAULT_SLOT_PERIOD_MILLISECONDS 20U
 /* Period of the last slot of a one-shot table: linsend stops long before it */
@@ -59,6 +67,7 @@ struct program_options {
 	unsigned long cycle_count;        /* 0 with a period: until Ctrl+C */
 	bool responder_mode;
 	bool show_protected_identifier;
+	bool table_mode;                  /* -T */
 	lin_usb_schedule_entry_t frames[MAXIMUM_FRAMES];
 	uint16_t slot_milliseconds[MAXIMUM_FRAMES]; /* @DELAY of the frame, 0 = not given */
 	unsigned int frame_count;
@@ -67,6 +76,10 @@ struct program_options {
 	const char *ldf_path;             /* -f */
 	const char *schedule_table_name;  /* -S */
 	const char *node_name;            /* -N */
+	bool strict_node;                 /* -I: ignore frames the node neither sends nor reads */
+	bool needs_frame_directions;      /* -I or ID#R: needs the extended firmware */
+	unsigned int published_count;     /* -N: frames 0..published_count-1 are answers */
+	unsigned int silent_count;        /* -S: MasterReq and sporadic slots, nothing is sent */
 };
 
 /* The LDF of -f (large, so not on the stack) */
@@ -100,10 +113,12 @@ static void print_usage(const char *program_name)
 	fprintf(stderr,
 		"Usage: %s [options] FRAME [FRAME ...]\n"
 		"\n"
-		"Send LIN frames (up to %u). FRAME is ID#DATA or ID#Rlength, in hex:\n"
+		"Send LIN frames (up to %u, or the slots of the adapter's table).\n"
+		"FRAME is ID#DATA or ID#Rlength, in hex:\n"
 		"  11#0102AABB     publish header 0x11 with data 01 02 AA BB\n"
 		"  11#01.02.AA.BB  the same\n"
 		"  30#R8           send header 0x30 and read 8 bytes of slave response\n"
+		"  30#R            send header 0x30, response of unknown length (1..8)\n"
 		"  11#0102@20      add @DELAY: the slot of this frame lasts DELAY ms\n"
 		"                  (5..65535), the table then repeats\n"
 		"\n"
@@ -123,6 +138,10 @@ static void print_usage(const char *program_name)
 		"              are taken from it unless -b / -L are given\n"
 		"  -S TABLE    with -f: run this schedule table as master\n"
 		"  -N NODE     with -f: act as this slave node, answer its frames\n"
+		"              and read the frames it subscribes to\n"
+		"  -I          strict node (with -N or -s): ignore the headers of other\n"
+		"              frames, like a LIN 2.x slave task (default: show them all)\n"
+		"  -T          table mode: one line per LIN ID, changed bytes in green\n"
 		"  -x          also show the protected identifier (PID)\n"
 		"  -h          this help\n"
 		"\n"
@@ -134,11 +153,12 @@ static void print_usage(const char *program_name)
 		"  %s -s 30#1122334455667788   act as slave, answer header 0x30\n"
 		"  %s -f test.ldf -S Normal     run schedule table Normal of the LDF\n"
 		"  %s -f test.ldf -N Slave1     answer the frames of node Slave1\n"
+		"  %s -f test.ldf -N Slave1 -I  the same, as a strict LIN node\n"
 		"\n"
 		"The adapter serves one program at a time: run linsend on an adapter\n"
 		"that is not used by CANgaroo or lindump.\n",
 		program_name, MAXIMUM_FRAMES, program_name, program_name, program_name,
-		program_name, program_name, program_name, program_name);
+		program_name, program_name, program_name, program_name, program_name);
 }
 
 static int hex_digit_value(char character)
@@ -188,8 +208,9 @@ static bool parse_slot_delay(const char *argument, char *frame_text, size_t fram
 	return true;
 }
 
-/* Parse "ID#DATA" or "ID#Rlength" into a schedule entry */
-static bool parse_frame(const char *text, lin_usb_schedule_entry_t *entry)
+/* Parse "ID#DATA", "ID#Rlength" or "ID#R" into a schedule entry */
+static bool parse_frame(const char *text, lin_usb_schedule_entry_t *entry,
+			bool *needs_frame_directions)
 {
 	char *end = NULL;
 	unsigned long identifier = strtoul(text, &end, 16);
@@ -205,13 +226,22 @@ static bool parse_frame(const char *text, lin_usb_schedule_entry_t *entry)
 	position = end + 1;
 
 	if (*position == 'R' || *position == 'r') {
-		unsigned long length = strtoul(position + 1, &end, 10);
+		unsigned long length;
 
+		if (position[1] == '\0') {
+			/* Response of unknown length: 1..8 bytes, the adapter detects it */
+			entry->direction = LIN_USB_DIRECTION_SUBSCRIBER_AUTO_LENGTH;
+			entry->dlc = 0U;
+			*needs_frame_directions = true;
+			return true;
+		}
+
+		length = strtoul(position + 1, &end, 10);
 		if (end == position + 1 || *end != '\0' || length < 1U || length > 8U) {
-			report_error("bad frame '%s': use ID#R1 .. ID#R8\n", text);
+			report_error("bad frame '%s': use ID#R1 .. ID#R8 or ID#R\n", text);
 			return false;
 		}
-		entry->direction = 1U; /* subscribe: read the slave response */
+		entry->direction = LIN_USB_DIRECTION_SUBSCRIBER; /* read the slave response */
 		entry->dlc = (uint8_t)length;
 		return true;
 	}
@@ -239,7 +269,7 @@ static bool parse_frame(const char *text, lin_usb_schedule_entry_t *entry)
 		report_error("bad frame '%s': data is 1..8 hex bytes\n", text);
 		return false;
 	}
-	entry->direction = 0U; /* publish */
+	entry->direction = LIN_USB_DIRECTION_PUBLISHER;
 
 	return true;
 }
@@ -257,7 +287,7 @@ static bool frames_from_schedule_table(struct program_options *options)
 		return false;
 	}
 	if (table->entry_count == 0U || table->entry_count > MAXIMUM_FRAMES) {
-		report_error("table %s has %u entries, the adapter takes 1..%u\n",
+		report_error("table %s has %u entries, linsend takes 1..%u\n",
 			table->name, table->entry_count, MAXIMUM_FRAMES);
 		return false;
 	}
@@ -268,25 +298,67 @@ static bool frames_from_schedule_table(struct program_options *options)
 		lin_usb_schedule_entry_t *entry = &options->frames[index];
 
 		memset(entry, 0, sizeof(*entry));
+		options->slot_milliseconds[index] = table->entries[index].delay_milliseconds;
+
+		if (table->entries[index].type == LDF_ENTRY_SPORADIC) {
+			/* No signal is updated here: the slot is empty (LIN 2.2A 2.3.3.3) */
+			entry->direction = LIN_USB_DIRECTION_DISABLED;
+			options->needs_frame_directions = true;
+			options->silent_count++;
+			continue;
+		}
+		if (table->entries[index].type != LDF_ENTRY_FRAME) {
+			report_error("table %s: %s is not supported (%s)\n", table->name,
+				     table->entries[index].name,
+				     table->entries[index].type == LDF_ENTRY_EVENT_TRIGGERED
+					     ? "event triggered frame"
+					     : "node configuration command");
+			return false;
+		}
 		entry->lin_id = frame->identifier;
 		entry->dlc = frame->length;
-		if (ldf_is_master(&ldf_description, frame->publisher)) {
-			entry->direction = 0U; /* the adapter (master) publishes */
+		if (frame->identifier == LIN_MASTER_REQUEST) {
+			/*
+			 * There is no diagnostic request to send: the slot stays silent
+			 * (LIN 2.2A 2.3.3.4). Data 00 .. would be the go-to-sleep command.
+			 */
+			entry->direction = LIN_USB_DIRECTION_DISABLED;
+			options->needs_frame_directions = true;
+			options->silent_count++;
+		} else if (ldf_is_master(&ldf_description, frame->publisher)) {
+			/* the adapter (master) publishes */
+			entry->direction = LIN_USB_DIRECTION_PUBLISHER;
 			memcpy(entry->data, frame->initial_data, frame->length);
 		} else {
-			entry->direction = 1U; /* a slave publishes: request */
+			/* a slave publishes: request */
+			entry->direction = LIN_USB_DIRECTION_SUBSCRIBER;
 		}
-		options->slot_milliseconds[index] = table->entries[index].delay_milliseconds;
 	}
 	options->frame_count = table->entry_count;
 	options->repeat_mode = true;
 
+	if (options->silent_count == options->frame_count) {
+		report_error("table %s has only silent slots, there is nothing to send\n",
+			table->name);
+		return false;
+	}
+	if (options->silent_count != 0U) {
+		fprintf(stderr, "linsend: %u slot(s) stay silent (MasterReq or sporadic, nothing to send)\n",
+			options->silent_count);
+	}
+
 	return true;
 }
 
-/* -N NODE: the frames published by this slave become the answers */
+/*
+ * -N NODE: the frames published by this slave become the answers, the frames
+ * it subscribes to are read with their LDF length
+ */
 static bool frames_from_node(struct program_options *options)
 {
+	unsigned int published_count = 0U;
+	unsigned int subscribed_count = 0U;
+
 	if (ldf_is_master(&ldf_description, options->node_name)) {
 		report_error("%s is the master, use -S TABLE\n", options->node_name);
 		return false;
@@ -298,32 +370,55 @@ static bool frames_from_node(struct program_options *options)
 		return false;
 	}
 
-	for (unsigned int index = 0; index < ldf_description.frame_count; index++) {
-		const struct ldf_frame *frame = &ldf_description.frames[index];
-		lin_usb_schedule_entry_t *entry;
+	/*
+	 * Pass 0: the frames the node publishes, pass 1: the frames it
+	 * subscribes to. The answers come first, so if the adapter has fewer
+	 * slots, only frames to read are dropped (like CANgaroo).
+	 */
+	for (unsigned int pass = 0; pass < 2U; pass++) {
+		for (unsigned int index = 0; index < ldf_description.frame_count; index++) {
+			const struct ldf_frame *frame = &ldf_description.frames[index];
+			bool publishes = strcmp(frame->publisher, options->node_name) == 0;
+			bool subscribes = !publishes &&
+					  ldf_node_subscribes_frame(&ldf_description, frame,
+								    options->node_name);
+			lin_usb_schedule_entry_t *entry;
 
-		if (strcmp(frame->publisher, options->node_name) != 0) {
-			continue;
-		}
-		if (options->frame_count >= MAXIMUM_FRAMES) {
-			report_error("node %s publishes more than %u frames\n",
-				options->node_name, MAXIMUM_FRAMES);
-			return false;
-		}
+			if (pass == 0U ? !publishes : !subscribes) {
+				continue;
+			}
+			if (options->frame_count >= MAXIMUM_FRAMES) {
+				report_error("node %s sends and reads more than %u frames\n",
+					options->node_name, MAXIMUM_FRAMES);
+				return false;
+			}
 
-		entry = &options->frames[options->frame_count++];
-		memset(entry, 0, sizeof(*entry));
-		entry->lin_id = frame->identifier;
-		entry->dlc = frame->length;
-		entry->direction = 0U; /* publish: answer the header */
-		memcpy(entry->data, frame->initial_data, frame->length);
+			entry = &options->frames[options->frame_count++];
+			memset(entry, 0, sizeof(*entry));
+			entry->lin_id = frame->identifier;
+			entry->dlc = frame->length;
+			if (publishes) {
+				/* answer the header with the initial values of the signals */
+				entry->direction = LIN_USB_DIRECTION_PUBLISHER;
+				memcpy(entry->data, frame->initial_data, frame->length);
+				published_count++;
+			} else {
+				/* read the response of another node */
+				entry->direction = LIN_USB_DIRECTION_SUBSCRIBER;
+				subscribed_count++;
+			}
+		}
 	}
 
 	if (options->frame_count == 0U) {
-		report_error("node %s publishes no frames\n", options->node_name);
+		report_error("node %s neither publishes nor subscribes to a frame\n",
+			options->node_name);
 		return false;
 	}
 	options->responder_mode = true;
+	options->published_count = published_count;
+	fprintf(stderr, "linsend: node %s answers %u frame(s), reads %u frame(s)\n",
+		options->node_name, published_count, subscribed_count);
 
 	return true;
 }
@@ -368,7 +463,7 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 	options->bitrate = 19200U;
 	options->lin_version = LIN_USB_VERSION_2_2A;
 
-	while ((option = getopt(argument_count, arguments, "la:c:b:L:p:n:sxf:S:N:h")) != -1) {
+	while ((option = getopt(argument_count, arguments, "la:c:b:L:p:n:sxTf:S:N:Ih")) != -1) {
 		switch (option) {
 		case 'l':
 			options->list_adapters = true;
@@ -415,6 +510,9 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 		case 'x':
 			options->show_protected_identifier = true;
 			break;
+		case 'T':
+			options->table_mode = true;
+			break;
 		case 'f':
 			options->ldf_path = optarg;
 			break;
@@ -423,6 +521,10 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 			break;
 		case 'N':
 			options->node_name = optarg;
+			break;
+		case 'I':
+			options->strict_node = true;
+			options->needs_frame_directions = true;
 			break;
 		default:
 			return false;
@@ -459,14 +561,16 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 		}
 		if (!parse_slot_delay(arguments[index], frame_text, sizeof(frame_text),
 				      &options->slot_milliseconds[options->frame_count]) ||
-		    !parse_frame(frame_text, &options->frames[options->frame_count])) {
+		    !parse_frame(frame_text, &options->frames[options->frame_count],
+				 &options->needs_frame_directions)) {
 			return false;
 		}
 		if (options->slot_milliseconds[options->frame_count] != 0U) {
 			options->repeat_mode = true;
 		}
 		if (options->responder_mode &&
-		    options->frames[options->frame_count].direction != 0U) {
+		    options->frames[options->frame_count].direction !=
+			    LIN_USB_DIRECTION_PUBLISHER) {
 			report_error("-s needs ID#DATA frames (the answers)\n");
 			return false;
 		}
@@ -478,6 +582,22 @@ static bool parse_options(int argument_count, char **arguments, struct program_o
 	}
 
 	return true;
+}
+
+/* LIN 2.2A 2.4.2: a slot must be longer than TFrame_Maximum (1.4 * nominal length) */
+static void check_slot_length(const struct program_options *options,
+			      const lin_usb_schedule_entry_t *entry, unsigned int period)
+{
+	unsigned int data_length = entry->dlc != 0U ? entry->dlc : 8U;
+	unsigned int bits = 34U + 10U * (data_length + 1U);
+	unsigned int microseconds = (unsigned int)((bits * 1400000ULL) / options->bitrate);
+
+	if (entry->direction != LIN_USB_DIRECTION_DISABLED && period * 1000U <= microseconds) {
+		fprintf(stderr,
+			"linsend: warning: slot %u ms of frame %02X is shorter than the longest "
+			"frame (%u.%u ms)\n",
+			period, entry->lin_id, microseconds / 1000U, microseconds % 1000U / 100U);
+	}
 }
 
 /* Upload the frames as slots of table 0 */
@@ -499,6 +619,9 @@ static int upload_frames(struct lin_adapter *adapter, const struct program_optio
 			period = ONE_SHOT_LAST_SLOT_MILLISECONDS;
 		}
 
+		if (!options->responder_mode) {
+			check_slot_length(options, &entry, period);
+		}
 		entry.period_ms = htole16(period);
 		entry.table_id = 0U;
 		if (lin_channel_set_entry(adapter, options->channel, (uint8_t)index, &entry,
@@ -508,6 +631,36 @@ static int upload_frames(struct lin_adapter *adapter, const struct program_optio
 	}
 
 	return 0;
+}
+
+/*
+ * The frames must fit into one table of the adapter. A schedule (-S, ID#DATA
+ * arguments) cannot be cut: error. For -N only frames to read are dropped,
+ * the answers of the node are kept.
+ */
+static bool fit_to_adapter(struct program_options *options, unsigned int schedule_entries)
+{
+	if (options->frame_count <= schedule_entries) {
+		return true;
+	}
+
+	if (options->node_name == NULL || options->published_count > schedule_entries) {
+		report_error("%u frames, the adapter takes %u per table\n", options->frame_count,
+			schedule_entries);
+		return false;
+	}
+
+	fprintf(stderr,
+		"linsend: warning: the adapter takes %u frames per table, %u frame(s) to read "
+		"are dropped:",
+		schedule_entries, options->frame_count - schedule_entries);
+	for (unsigned int index = schedule_entries; index < options->frame_count; index++) {
+		fprintf(stderr, " %02X", options->frames[index].lin_id);
+	}
+	fprintf(stderr, "\n");
+	options->frame_count = schedule_entries;
+
+	return true;
 }
 
 /* Is this report one of our frames (and not other traffic on the bus)? */
@@ -528,14 +681,32 @@ static bool is_own_frame(const struct program_options *options, const lin_usb_ho
 	return false;
 }
 
+static void print_frame(const lin_usb_host_frame_t *frame, const struct program_options *options)
+{
+	lin_print_frame(frame, options->show_protected_identifier);
+	if (ldf_loaded && (frame->flags & LIN_USB_FRAME_FLAG_WAKEUP) == 0U) {
+		const struct ldf_frame *description = ldf_find_frame_by_identifier(
+			&ldf_description, frame->lin_id & LIN_IDENTIFIER_MASK);
+
+		if (description != NULL) {
+			printf("  %s", description->name);
+		}
+	}
+	printf("\n");
+}
+
 int main(int argument_count, char **arguments)
 {
 	struct program_options options;
 	struct lin_adapter adapter;
+	static struct frame_table table;
+	struct frame_table_view view;
 	unsigned long frames_expected;
 	unsigned long frames_reported = 0;
 	unsigned long errors_reported = 0;
 	unsigned int quiet_milliseconds = 0;
+	uint32_t features = 0U;
+	unsigned int schedule_entries = 0U;
 	int exit_code = EXIT_FAILURE;
 
 	if (!parse_options(argument_count, arguments, &options)) {
@@ -546,6 +717,19 @@ int main(int argument_count, char **arguments)
 		}
 		return EXIT_FAILURE;
 	}
+	if (options.strict_node && !options.list_adapters && !options.responder_mode) {
+		report_error("-I is for a responder: use it with -N NODE or -s\n");
+		fprintf(stderr, "(%s -h shows the help)\n", arguments[0]);
+		return EXIT_FAILURE;
+	}
+
+	view = (struct frame_table_view){
+		.title = "linsend",
+		.channel = options.channel,
+		.bitrate = options.bitrate,
+		.show_direction = true,
+		.ldf = ldf_loaded ? &ldf_description : NULL,
+	};
 
 	if (lin_adapter_initialize(&adapter, "linsend") != 0) {
 		return EXIT_FAILURE;
@@ -557,23 +741,47 @@ int main(int argument_count, char **arguments)
 		return EXIT_SUCCESS;
 	}
 
+	signal(SIGINT, handle_stop_signal);
+	signal(SIGTERM, handle_stop_signal);
+	if (!options.table_mode) {
+		setvbuf(stdout, NULL, _IOLBF, 0);
+	}
+
+	if (lin_adapter_open(&adapter, options.adapter_index, "linsend") != 0) {
+		goto cleanup;
+	}
+
+	if (lin_adapter_read_device_config(&adapter, options.channel, &features,
+					   &schedule_entries) != 0) {
+		report_error("cannot read the configuration of the adapter\n");
+		goto cleanup;
+	}
+	if (options.needs_frame_directions &&
+	    (features & LIN_USB_FEATURE_FRAME_DIRECTIONS) == 0U) {
+		report_error("the adapter firmware does not support %s: update the firmware\n",
+			     options.strict_node             ? "-I (strict node)"
+			     : options.silent_count != 0U ? "silent slots"
+							  : "ID#R (unknown length)");
+		goto cleanup;
+	}
+	if (!fit_to_adapter(&options, schedule_entries)) {
+		goto cleanup;
+	}
+
 	/* 0 = no limit (responder, or a period without -n) */
 	if (options.responder_mode) {
 		frames_expected = 0U;
 	} else if (!options.repeat_mode) {
 		frames_expected = options.frame_count;
 	} else {
-		frames_expected = options.cycle_count * options.frame_count;
+		frames_expected =
+			options.cycle_count * (options.frame_count - options.silent_count);
 	}
 
-	signal(SIGINT, handle_stop_signal);
-	signal(SIGTERM, handle_stop_signal);
-	setvbuf(stdout, NULL, _IOLBF, 0);
-
-	if (lin_adapter_open(&adapter, options.adapter_index, "linsend") != 0 ||
-	    lin_channel_configure(&adapter, options.channel, options.bitrate, options.lin_version,
-				  options.responder_mode ? LIN_CHANNEL_ROLE_RESPONDER
-							 : LIN_CHANNEL_ROLE_COMMANDER,
+	if (lin_channel_configure(&adapter, options.channel, options.bitrate, options.lin_version,
+				  !options.responder_mode ? LIN_CHANNEL_ROLE_COMMANDER
+				  : options.strict_node   ? LIN_CHANNEL_ROLE_STRICT_RESPONDER
+							  : LIN_CHANNEL_ROLE_RESPONDER,
 				  "linsend") != 0 ||
 	    upload_frames(&adapter, &options) != 0 ||
 	    lin_channel_start(&adapter, options.channel, (uint8_t)options.frame_count,
@@ -582,7 +790,8 @@ int main(int argument_count, char **arguments)
 	}
 
 	if (options.responder_mode) {
-		report_error("responder%s%s on lin%u, %u frame(s), Ctrl+C to stop\n",
+		report_error("%sresponder%s%s on lin%u, %u frame(s), Ctrl+C to stop\n",
+			options.strict_node ? "strict " : "",
 			options.node_name != NULL ? " " : "",
 			options.node_name != NULL ? options.node_name : "", options.channel,
 			options.frame_count);
@@ -592,12 +801,21 @@ int main(int argument_count, char **arguments)
 			options.bitrate);
 	}
 
+	if (options.table_mode) {
+		frame_table_open(&table, &view);
+	}
+
 	while (!stop_requested) {
 		lin_usb_host_frame_t frame;
 		int result = lin_channel_read_frame(&adapter, options.channel, &frame,
 						    READ_TIMEOUT_MILLISECONDS);
+		bool own_frame;
 
+		if (options.table_mode) {
+			frame_table_redraw(&table, &view);
+		}
 		if (result < 0) {
+			frame_table_close(&table, &view);
 			report_error("read failed: %s\n", libusb_strerror(result));
 			goto cleanup;
 		}
@@ -613,24 +831,24 @@ int main(int argument_count, char **arguments)
 			continue;
 		}
 
-		if (!is_own_frame(&options, &frame)) {
+		/*
+		 * A responder shows everything the adapter reports: all frames of the
+		 * bus, or with -I only the frames of the node. A master shows its slots.
+		 */
+		own_frame = is_own_frame(&options, &frame);
+		if (!own_frame && !options.responder_mode) {
 			continue;
 		}
 
 		quiet_milliseconds = 0;
-		lin_print_frame(&frame, options.show_protected_identifier);
-		if (ldf_loaded) {
-			const struct ldf_frame *description = ldf_find_frame_by_identifier(
-				&ldf_description, frame.lin_id & LIN_IDENTIFIER_MASK);
-
-			if (description != NULL) {
-				printf("  %s", description->name);
-			}
+		if (options.table_mode) {
+			frame_table_update(&table, &frame);
+		} else {
+			print_frame(&frame, &options);
 		}
-		printf("\n");
 
 		frames_reported++;
-		if (frame.flags & LIN_USB_FRAME_FLAG_ERROR) {
+		if (own_frame && (frame.flags & LIN_USB_FRAME_FLAG_ERROR) != 0U) {
 			errors_reported++;
 		}
 		if (frames_expected != 0U && frames_reported >= frames_expected) {
@@ -641,6 +859,7 @@ int main(int argument_count, char **arguments)
 	exit_code = errors_reported == 0U ? EXIT_SUCCESS : EXIT_FAILURE;
 
 cleanup:
+	frame_table_close(&table, &view);
 	if (adapter.interface_claimed) {
 		lin_channel_stop(&adapter, options.channel);
 	}

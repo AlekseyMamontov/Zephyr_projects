@@ -48,7 +48,9 @@ static int print_ldf_information(const char *path)
 		printf("  %02X   %02X  %-14.14s  %-14.14s  [%u] ", frame->identifier,
 		       lin_protected_identifier(frame->identifier), frame->name, frame->publisher,
 		       frame->length);
-		if (ldf_is_master(&ldf, frame->publisher)) {
+		if (frame->identifier == LIN_MASTER_REQUEST) {
+			printf(" (diagnostic request, no data in the LDF)");
+		} else if (ldf_is_master(&ldf, frame->publisher)) {
 			for (uint8_t byte = 0; byte < frame->length; byte++) {
 				printf(" %02X", frame->initial_data[byte]);
 			}
@@ -67,15 +69,31 @@ static int print_ldf_information(const char *path)
 			cycle_milliseconds += table->entries[index].delay_milliseconds;
 		}
 		printf("  %s: %u slot(s), cycle %u ms%s\n", table->name, table->entry_count,
-		       cycle_milliseconds, table->entry_count > 16U ? "  (too long for the adapter)" : "");
+		       cycle_milliseconds,
+		       table->entry_count > LIN_USB_MAX_SCHEDULE_ENTRIES
+			       ? "  (check the slots of the adapter: linctl info)"
+			       : "");
 
 		for (unsigned int index = 0; index < table->entry_count; index++) {
 			const struct ldf_frame *frame = &ldf.frames[table->entries[index].frame_index];
 
+			if (table->entries[index].type != LDF_ENTRY_FRAME) {
+				printf("    %5u ms  --  %-14.14s  %s\n",
+				       table->entries[index].delay_milliseconds,
+				       table->entries[index].name,
+				       table->entries[index].type == LDF_ENTRY_SPORADIC
+					       ? "sporadic, silent (no signal is updated)"
+				       : table->entries[index].type == LDF_ENTRY_EVENT_TRIGGERED
+					       ? "event triggered, linsend cannot run it"
+					       : "node configuration, linsend cannot run it");
+				continue;
+			}
+
 			printf("    %5u ms  %02X  %-14.14s  %s\n",
 			       table->entries[index].delay_milliseconds, frame->identifier, frame->name,
-			       ldf_is_master(&ldf, frame->publisher) ? "master sends the data"
-								     : "request, slave answers");
+			       frame->identifier == LIN_MASTER_REQUEST ? "silent, no request to send"
+			       : ldf_is_master(&ldf, frame->publisher) ? "master sends the data"
+								       : "request, slave answers");
 		}
 	}
 

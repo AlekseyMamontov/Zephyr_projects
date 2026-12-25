@@ -119,6 +119,22 @@ This CMake warning is expected and harmless:
   [USBCANFD SOLO](https://docs.zephyrproject.org/latest/boards/canmodule/usbcanfd_solo/doc/index.html),
   then flash with `dfu-util`.
 
+### canbridge_g473: single-bank flash first
+
+The STM32G473CB comes with its 128 KB flash split into two banks of 64 KB, and the
+second bank does not follow the first one in the address space. The firmware is larger
+than 64 KB, so it does not fit into one bank. Before the first flashing, switch the flash
+to single-bank mode, once per board. In STM32CubeProgrammer with an ST-LINK:
+
+1. Option bytes -> User Configuration -> uncheck `DBANK` -> **Apply**. Leave the other
+   options as they are.
+2. Flash the firmware again: the bank mode changes the flash layout, the old contents are
+   not valid any more.
+
+![DBANK unchecked: single-bank mode](doc/canbridge_g473_single_bank.png)
+
+`usbcanfd_lin` (STM32G431CB) has a single bank and does not need this.
+
 ## Host side
 
 ### Linux
@@ -161,6 +177,9 @@ Test LDF files for two adapters in `doc/`:
 
 The device announces WinUSB through MS OS 2.0 descriptors, so no driver installation
 should be needed. Not tested yet.
+- `test_commander_3_responders.ldf`: one commander polls three responders (four adapters),
+  signals with physical values. In CANgaroo press *Reset Values* in Frame Defaults,
+  otherwise it sends zeros instead of the initial values.
 
 ### Terminal tools: lin-utils
 
@@ -170,7 +189,8 @@ CANgaroo, in the spirit of can-utils. It uses libusb and the same lin_usb protoc
 | Tool | What it does |
 | --- | --- |
 | `lindump` | print the bus like `candump` (monitor, never transmits); `-T`: table, one line per LIN ID, changed bytes in green |
-| `linsend` | send frames like `cansend`: `11#0102AABB` as master, `30#R8` to read a slave, `-s` to answer as slave |
+| `linsend` | send frames like `cansend`: `11#0102AABB` as master, `30#R8` to read a slave, `-s` to answer as slave; `-I`: strict LIN node; `-T`: table |
+| `linscan` | find the frame identifiers an unknown device answers |
 | `linctl` | adapter information, go-to-sleep, wakeup |
 | `lininfo` | show what an LDF file describes; `linsend -f`/`lindump -f` use the same LDF |
 
@@ -181,6 +201,56 @@ cmake -B build && cmake --build build
 ./build/linsend 11#0102AABB    # send one frame as master
 ./build/linctl info            # adapter information
 ```
+
+## LIN 2.2A conformance
+
+The reference is the LIN Specification Package 2.2A. LIN is now ISO 17987; the 2025 edition
+renames master / slave to commander / responder.
+
+| Rule | Section | Behaviour |
+| --- | --- | --- |
+| Unused bits of a frame are recessive (1) | 2.3.3 | lin-utils fill them with 1; frames from CANgaroo are sent as it gives them |
+| 0x3C and 0x3D use the classic checksum | 2.3.1.5 | always, whatever the LIN version of the channel |
+| A slot is not cut short | 2.4.2 | if a frame is longer than its slot, the next slot starts after it |
+| A new schedule table starts at the next slot | 2.4.3 | a table switch does not interrupt a frame |
+| A master request slot is silent without a request | 2.3.3.4 | `MasterReq` of an LDF sends nothing (`3C 00 ..` would be go-to-sleep) |
+| A slave task publishes, subscribes or ignores a frame | 2.5.2 | *strict node*; by default all frames are read, for observation |
+| No response is not an error in the response | 2.5.2.2 | reported separately; a short response is shown with its bytes |
+| An error in a header is not a frame | 2.7.4 | not reported |
+| Go-to-sleep is sent when the running frame is over | 7.2.5.2 | the channel sleeps only if the command was transmitted, otherwise the schedule goes on |
+| A go-to-sleep command needs a correct checksum | 2.6.3 | a damaged 0x3C frame does not put the channel to sleep |
+
+Left to the host program: repeating a wakeup pulse (2.6.2), sleep after 4 to 10 s of bus
+inactivity (2.6.3), the `response_error` signal (2.7.3).
+
+Not supported: event triggered frames, updated sporadic frames, node configuration commands
+from an LDF, clusters that mix LIN 1.x and 2.x nodes (the checksum type is set per channel).
+
+A response is waited for 1.4 times the frame length plus 2 ms, not until the next frame slot:
+the adapter is a tool, and tools check TFrame_Maximum (2.3.2).
+
+### Protocol extension
+
+`include/lin_usb/lin_usb_protocol_ext.h` adds to the lin_usb protocol, reported by the feature
+flag `0x0020` (`frame-directions` in `linctl info`). CANgaroo does not use it and sees no change.
+
+| Addition | Commander | Responder |
+| --- | --- | --- |
+| direction 2, disabled | empty slot, no header | the frame is ignored |
+| direction 3, automatic length | read a response of 1..8 bytes | the same |
+| bus flag `0x04`, strict node | - | frames that are not in the table are ignored, except 0x3C |
+
+With automatic length the checksum type is detected for up to 7 bytes; 8 bytes are checked
+with the type of the LIN version.
+
+Schedule tables: 4 x 32 slots on `usbcanfd_lin`, 4 x 64 on `canbridge_g473`
+(`CONFIG_USBD_LIN_USB_SCHEDULE_TABLES`, `CONFIG_USBD_LIN_USB_SCHEDULE_ENTRIES`).
+
+### Firmware versions (`linctl info`)
+
+- **0.3.0**: frame directions and strict node, more schedule slots, corrections after the
+  LIN 2.2A review (table above).
+- **0.2.0**: the timestamp of a frame is the time of its header.
 
 ## Project layout
 
@@ -194,8 +264,8 @@ cmake -B build && cmake --build build
 | `include/lin_usb/` | lin_usb protocol and class API |
 | `app/` | CANnectivity application + LIN engine (`app/src/lin.c`) |
 | `app/boards/` | Per-board overlays: `usbcanfd_lin`, `canbridge_g473` |
-| `tools/lin-utils/` | Terminal tools for the host: lindump, linsend, linctl, lininfo (libusb) |
-| `doc/*.ldf`, `doc/LDF.md` | Test LDF files for two adapters and a description of the LDF structure |
+| `tools/lin-utils/` | Terminal tools for the host: lindump, linsend, linscan, linctl, lininfo (libusb) |
+| `doc/*.ldf`, `doc/LDF.md` | Test LDF files, a script for a test with four adapters and a description of the LDF structure |
 | `doc/img/` | Board photos |
 
 ## Upstream

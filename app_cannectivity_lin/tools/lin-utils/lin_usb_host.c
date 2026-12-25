@@ -291,7 +291,9 @@ int lin_channel_configure(struct lin_adapter *adapter, uint8_t channel, uint32_t
 	bus_configuration.lin_version = lin_version;
 	bus_configuration.flags = role == LIN_CHANNEL_ROLE_MONITOR     ? LIN_USB_FLAG_LISTEN_ONLY
 				  : role == LIN_CHANNEL_ROLE_COMMANDER ? LIN_USB_FLAG_MASTER
-								       : 0U;
+				  : role == LIN_CHANNEL_ROLE_STRICT_RESPONDER
+					  ? LIN_USB_FLAG_IGNORE_UNKNOWN_FRAMES
+					  : 0U;
 	result = lin_adapter_control_out(adapter, LIN_USB_BREQ_BAUDRATE, channel,
 					 &bus_configuration, sizeof(bus_configuration));
 	if (result != 0) {
@@ -299,6 +301,23 @@ int lin_channel_configure(struct lin_adapter *adapter, uint8_t channel, uint32_t
 			libusb_strerror(result));
 		return -1;
 	}
+
+	return 0;
+}
+
+int lin_adapter_read_device_config(struct lin_adapter *adapter, uint8_t channel,
+				   uint32_t *features, unsigned int *schedule_entries)
+{
+	lin_usb_device_config_t configuration = {0};
+
+	if (lin_adapter_control_in(adapter, LIN_USB_BREQ_DEVICE_CONFIG, channel, &configuration,
+				   sizeof(configuration)) != 0) {
+		return -1;
+	}
+	*features = le32toh(configuration.features);
+	*schedule_entries = configuration.schedule_entries != 0U
+				    ? configuration.schedule_entries
+				    : LIN_USB_MAX_SCHEDULE_ENTRIES;
 
 	return 0;
 }
@@ -408,7 +427,8 @@ void lin_print_frame(const lin_usb_host_frame_t *frame, bool show_protected_iden
 	}
 
 	if (error) {
-		printf("  ERROR: checksum");
+		/* Error in the response: a framing error comes without data */
+		printf("  ERROR: %s", length == 0U ? "framing" : "checksum or length");
 	} else if (frame->flags & LIN_USB_FRAME_FLAG_VALID) {
 		printf("  %s", (frame->flags & LIN_USB_FRAME_FLAG_ENHANCED_CS) ? "enhanced"
 									    : "classic");

@@ -3,9 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * @file
- * @brief LIN controller driver for the STM32 USART in LIN mode.
+/*
+ * LIN controller driver for the STM32 USART in LIN mode.
  *
  * One interrupt handler drives the whole frame:
  *
@@ -1070,7 +1069,7 @@ static int lin_stm32_wakeup_send(const struct device *dev)
 
 	key = k_spin_lock(&data->lock);
 
-	if (!lin_stm32_is_idle(data->state) && data->state != LIN_STM32_WAIT_SYNC) {
+	if (!lin_stm32_is_idle(data->state)) {
 		k_spin_unlock(&data->lock, key);
 		return -EBUSY;
 	}

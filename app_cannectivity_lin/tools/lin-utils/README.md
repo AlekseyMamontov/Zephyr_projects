@@ -9,6 +9,7 @@ CANgaroo LindeApiDriver), in the spirit of can-utils:
 | --- | --- | --- |
 | `lindump` | `candump`, `cansniffer` | print the frames on the bus (monitor, never transmits) |
 | `linsend` | `cansend` | send frames as master, read a slave response, or answer as slave |
+| `linscan` | — | find the frame identifiers an unknown device answers |
 | `linctl` | `ip link` | adapter information, go-to-sleep, wakeup, stop |
 | `lininfo` | — | show what an LDF file describes (no adapter needed) |
 
@@ -22,6 +23,13 @@ sudo apt install build-essential cmake pkg-config libusb-1.0-0-dev
 cmake -B build && cmake --build build
 ```
 
+An LDF that breaks a rule of the specification but can still be used (for
+example a signal subscriber that is not listed in `Nodes`, LIN 2.2A 9.2.3.1)
+loads with a warning. Also checked: identifiers outside 0..59 or used twice,
+an unknown publisher, a signal that does not fit in its frame or belongs to
+another publisher. To reject such
+files instead, build with `cmake -B build -DLDF_STRICT=ON`.
+
 Install, so the tools run from any folder without `./build/`:
 
 ```bash
@@ -34,8 +42,8 @@ Access to the adapter without root needs the udev rule from the project root
 (`99-usbcanfd-lin.rules`). The tools are built on the host, separately from the
 Zephyr firmware.
 
-The adapter can be used by one program at a time (CANgaroo, lindump, linsend or
-linctl). To watch what linsend does, run lindump or CANgaroo on a second adapter.
+The adapter can be used by one program at a time (CANgaroo, lindump, linsend,
+linscan or linctl). To watch what linsend does, run lindump or CANgaroo on a second adapter.
 
 ## lindump
 
@@ -72,7 +80,13 @@ linctl). To watch what linsend does, run lindump or CANgaroo on a second adapter
 ```
 
 Each line: time, channel, direction, LIN ID, response length, data, checksum type
-or error, and SLEEP for a go-to-sleep command.
+or error, and SLEEP for a go-to-sleep command. Errors:
+
+| Text | Meaning |
+| --- | --- |
+| `no response` | nobody answered the header |
+| `checksum or length` | a wrong checksum, or fewer bytes than expected (the bytes received are shown) |
+| `framing` | a damaged byte in the response, no data |
 
 ### Table mode (-T)
 
@@ -138,6 +152,7 @@ What the monitor cannot know, and the comment at the top of the file lists:
 With the draft as it is, `linsend -f capture.ldf -S Captured` replays the whole
 bus from one adapter: all answered frames are sent by it as master.
 
+## linsend
 
 Frames are written like in `cansend`, identifier and data in hex:
 
@@ -146,6 +161,7 @@ Frames are written like in `cansend`, identifier and data in hex:
 | `11#0102AABB` | publish: header 0x11, then the data 01 02 AA BB |
 | `11#01.02.AA.BB` | the same, dots between the bytes are allowed |
 | `30#R8` | request: header 0x30, then read 8 bytes of slave response |
+| `30#R` | request, response of unknown length (1..8 bytes, needs `frame-directions`) |
 | `11#0102@20` | any frame + `@DELAY`: its slot lasts DELAY ms (5..65535) |
 
 ```bash
@@ -154,7 +170,7 @@ Frames are written like in `cansend`, identifier and data in hex:
 ./build/linsend 11#01 12#0203 30#R8      # three frames, one after another
 ./build/linsend -p 50 -n 10 11#01 12#02  # 10 cycles, a slot every 50 ms
 ./build/linsend 11#0102@10 12#AABBCC@20 30#R8@10   # own slot lengths, cycle 40 ms
-./build/linsend -p 100 3C#00FFFFFFFFFFFFFF -L 1   # periodic, classic checksum
+./build/linsend 3C#7F06B200FF7FFFFF 3D#R8          # diagnostics: read the product ID of a slave
 ./build/linsend -s 30#1122334455667788   # slave: answer header 0x30 until Ctrl+C
 ```
 
@@ -168,6 +184,8 @@ Frames are written like in `cansend`, identifier and data in hex:
 | `-p PERIOD` | repeat; slot length 5..65535 ms of the frames without `@DELAY` |
 | `-n COUNT` | when repeating: number of schedule cycles (default: until Ctrl+C) |
 | `-s` | responder (slave): answer the headers of the given frames |
+| `-I` | strict node (with `-s` or `-N`): ignore the headers of other frames |
+| `-T` | table mode as in lindump, with a `DIR` column: `TX` = sent by this adapter, `RX` = received |
 | `-x` | also show the protected identifier (PID) |
 
 Output, one line per frame as the adapter reports it:
@@ -184,7 +202,11 @@ The exit code is 0 when every frame was sent or answered, 1 otherwise, so
 The lin_usb adapter schedules the bus itself and has no "send one frame"
 request. `linsend` uploads the frames as a schedule table, starts it and stops it
 after the expected frames. The identifiers 0x3C and 0x3D always use the
-classic checksum.
+classic checksum. `3C#00FFFFFFFFFFFFFF` is the go-to-sleep command: use
+`linctl sleep` for it.
+
+A warning is printed when a slot is shorter than the longest frame the
+specification allows (1.4 times the nominal length, LIN 2.2A 2.4.2).
 
 Without `-p` and `@DELAY` the frames are sent once, one after another.
 With `-p` or any `@DELAY` the table repeats; a frame without `@DELAY` then
@@ -203,19 +225,86 @@ lininfo ../../doc/test_two_adapters.ldf                      # see what the LDF 
 | --- | --- |
 | `-f FILE` | LDF file; `LIN_speed` and `LIN_protocol_version` are used unless `-b` / `-L` are given |
 | `-S TABLE` | master: one slot per entry of the schedule table, its `delay` is the slot length |
-| `-N NODE` | slave: answer every frame published by this node |
+| `-N NODE` | slave: answer the frames published by this node, read the frames it subscribes to |
+| `-I` | with `-N`: strict node, headers of other frames are ignored |
 
 With `-S`, frames published by the master are sent with the initial values of
 their signals (`Signals` section), frames published by a slave become requests
-(`ID#Rlength`). `MasterReq` in a table sends `3C 00 FF FF FF FF FF FF FF`,
-`SlaveResp` reads 8 bytes from 0x3D. Node configuration commands (`AssignNAD`
-and others) are not supported. With `-N` the frames of the node are answered
-with the initial values of their signals. The frame name is printed at the end
-of each line. A table can have up to 16 entries (one table of the adapter).
+(`ID#Rlength`). `MasterReq` slots stay silent: the LDF holds no
+request, and `3C 00 ..` would put the bus to sleep (needs `frame-directions`).
+`SlaveResp` reads 8 bytes from 0x3D. Sporadic frames are silent too (no signal is updated).
+A table with node configuration commands (`AssignNAD` and others) or event
+triggered frames cannot be run; the other tables of the file can. A `delay`
+with a part of a millisecond is rounded up.
 
-The LDF reader takes `Nodes`, `Signals`, `Frames` and `Schedule_tables`; other
-sections are skipped. The structure of an LDF file and the test files are
+With `-N` the frames of the node are answered
+with the initial values of their signals, and the frames it subscribes to
+(the node is listed as a subscriber of one of their signals) are read with
+their LDF length.
+
+By default a responder also reads and shows every other header on the bus
+(handy for debugging). With `-I` it behaves as a LIN 2.x slave task: a frame
+the node neither publishes nor subscribes to is ignored — not read and not
+shown. The master request frame 0x3C is still read (go-to-sleep, node
+configuration). `-I` and `ID#R` need firmware with the `frame-directions`
+feature (`linctl info` lists it); an older firmware gives an error.
+
+The frame name is printed at the end of each line. The adapter reports how many entries one of its tables takes
+(32 on usbcanfd_lin, 64 on canbridge_g473). A longer `-S` table is an error. With `-N`, if there are not
+enough slots, the frames the node publishes are kept and the frames to read are
+dropped with a warning that lists their identifiers.
+
+The LDF reader takes `Nodes`, `Signals`, `Frames`, `Schedule_tables` and the
+names of `Sporadic_frames` and `Event_triggered_frames`; other sections are
+skipped. A frame without a length (LIN 1.3, 2.0) gets it from its identifier:
+2, 4 or 8 bytes. The big-endian signals of ISO 17987
+(`LIN_sig_byte_order_big_endian`) are not supported: a warning is printed. In `Nodes`, `Commander` / `Responders` are accepted as well as
+`Master` / `Slaves`. The structure of an LDF file and the test files are
 described in [doc/LDF.md](../../doc/LDF.md).
+
+### Whole bus test in one command
+
+With four adapters on one LIN bus, the script opens a terminal window for every
+node of [test_commander_3_responders.ldf](../../doc/test_commander_3_responders.ldf),
+the commander last. A canbridge_g473, or a fifth adapter, becomes the monitor.
+
+```bash
+bash ../../doc/test_commander_3_responders.sh      # every responder shows all frames
+bash ../../doc/test_commander_3_responders.sh -I   # Responder1 is a strict node
+```
+
+It finds the adapter indices itself (`linctl -l`) and needs gnome-terminal and the
+installed lin-utils. A window stays open after Ctrl+C, so `linctl sleep` and
+`linctl wakeup` can be run in the commander window.
+
+## linscan
+
+```bash
+./build/linscan                  # ask the identifiers 00-3B, three times each
+./build/linscan -i 20-2F -n 10   # a part of them, ten times
+```
+
+Finds the frames an unknown LIN device answers. The adapter is the commander and
+sends only headers; no data is written to the device.
+
+```
+  ID  PID  LEN  DATA                     CHECKSUM  ANSWERS
+  21   61  [4]  4B E2 04 00              enhanced  3
+  30   F0  [2]  A0 17                    enhanced  3  data changes
+2 identifier(s) answered
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-l`, `-a INDEX`, `-c CHANNEL`, `-b BITRATE` | as in linsend |
+| `-i ID[-ID]` | identifiers to scan, in hex (default 00-3B) |
+| `-n COUNT` | how many times to ask each identifier (default 3) |
+| `-F` | do not listen for another commander before the scan |
+
+The bus is listened to for half a second first: if another commander sends
+headers, the scan does not start (use `lindump -T` there). A frame that the
+device only receives does not show up, because nobody answers its header. Needs
+the `frame-directions` feature.
 
 ## lininfo
 
@@ -260,14 +349,15 @@ slave nodes (linsend -f FILE -N NODE):
 Example of `linctl info`:
 
 ```
-firmware:        0.1.0
+firmware:        0.3.0
 hardware:        1
 LIN channels:    1
-schedule tables: 4 x 16 entries
+schedule tables: 4 x 32 entries
 bitrates:        1200 2400 4800 9600 10417 19200 20000 bit/s
-features:        scheduling timestamp custom-bitrate bus-state listen-only
+features:        scheduling timestamp custom-bitrate bus-state listen-only frame-directions
 device uptime:   0:12:41
 lin0 state:      stopped, 0 frame(s) dropped
 ```
 
-`sleep` and `wakeup` wait for the report of the adapter and print it.
+`sleep` and `wakeup` wait for the report of the adapter and print it. `wakeup`
+sends one pulse; repeating it is up to the caller (LIN 2.2A 2.6.2).

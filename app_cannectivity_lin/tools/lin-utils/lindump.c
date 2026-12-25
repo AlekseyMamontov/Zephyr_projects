@@ -28,6 +28,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "frame_table.h"
 #include "ldf_parser.h"
 #include "ldf_writer.h"
 #include "lin_usb_host.h"
@@ -67,15 +68,6 @@ static struct ldf_capture bus_capture;
 static const struct ldf_frame *ldf_frame_of(uint8_t identifier)
 {
 	return ldf_loaded ? ldf_find_frame_by_identifier(&ldf_description, identifier) : NULL;
-}
-
-/* A frame that answered correctly, but with another length than in the LDF */
-static bool length_differs_from_ldf(uint8_t identifier, uint8_t length, uint8_t flags)
-{
-	const struct ldf_frame *description = ldf_frame_of(identifier);
-
-	return description != NULL && (flags & LIN_USB_FRAME_FLAG_ERROR) == 0U &&
-	       (flags & LIN_USB_FRAME_FLAG_WAKEUP) == 0U && length != description->length;
 }
 
 static volatile sig_atomic_t stop_requested;
@@ -192,179 +184,11 @@ static void print_frame(const lin_usb_host_frame_t *frame, const struct program_
 	lin_print_frame(frame, options->show_protected_identifier);
 	if (description != NULL && (frame->flags & LIN_USB_FRAME_FLAG_WAKEUP) == 0U) {
 		printf("  %s", description->name);
-		if (length_differs_from_ldf(identifier, frame->dlc, frame->flags)) {
+		if (frame_length_differs(description, frame->dlc, frame->flags)) {
 			printf("  LENGTH: LDF %u", description->length);
 		}
 	}
 	printf("\n");
-}
-
-/* ------------------------------------------------------------------------- */
-/* Table mode (-T): one line per LIN ID, redrawn in place                    */
-
-#define TABLE_REDRAW_INTERVAL_MILLISECONDS 100U
-#define TABLE_HIGHLIGHT_MILLISECONDS       1000U
-#define LIN_IDENTIFIER_COUNT               64U
-
-#define TERMINAL_CLEAR_SCREEN  "\033[2J"
-#define TERMINAL_CURSOR_HOME   "\033[H"
-#define TERMINAL_CLEAR_TO_END  "\033[J"
-#define TERMINAL_CLEAR_LINE    "\033[K"
-#define TERMINAL_HIDE_CURSOR   "\033[?25l"
-#define TERMINAL_SHOW_CURSOR   "\033[?25h"
-#define TERMINAL_GREEN         "\033[1;32m"
-#define TERMINAL_RED           "\033[1;31m"
-#define TERMINAL_YELLOW        "\033[1;33m"
-#define TERMINAL_RESET         "\033[0m"
-
-struct table_row {
-	bool seen;
-	uint8_t length;
-	uint8_t data[8];
-	uint64_t byte_changed_at_milliseconds[8]; /* host time of the last change */
-	uint32_t last_device_milliseconds;
-	uint32_t period_milliseconds;
-	unsigned long frame_count;
-	unsigned long error_count;
-	uint8_t last_flags;
-};
-
-struct table_state {
-	struct table_row rows[LIN_IDENTIFIER_COUNT];
-	unsigned long total_frames;
-	unsigned long total_errors;
-	unsigned long wakeup_count;
-	bool bus_sleeping;
-	uint64_t last_redraw_milliseconds;
-};
-
-static uint64_t host_milliseconds(void)
-{
-	struct timespec now;
-
-	clock_gettime(CLOCK_MONOTONIC, &now);
-
-	return (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U;
-}
-
-static void table_update(struct table_state *table, const lin_usb_host_frame_t *frame)
-{
-	uint8_t identifier = frame->lin_id & LIN_IDENTIFIER_MASK;
-	struct table_row *row = &table->rows[identifier];
-	uint32_t device_milliseconds = le32toh(frame->timestamp_ms);
-	uint8_t length = frame->dlc > 8U ? 8U : frame->dlc;
-	bool error = (frame->flags & LIN_USB_FRAME_FLAG_ERROR) != 0U;
-	uint64_t now = host_milliseconds();
-
-	table->total_frames++;
-
-	if (frame->flags & LIN_USB_FRAME_FLAG_WAKEUP) {
-		table->wakeup_count++;
-		table->bus_sleeping = false;
-		return;
-	}
-
-	if (row->seen) {
-		row->period_milliseconds = device_milliseconds - row->last_device_milliseconds;
-	}
-	row->last_device_milliseconds = device_milliseconds;
-	row->frame_count++;
-	row->last_flags = frame->flags;
-
-	if (error) {
-		row->error_count++;
-		table->total_errors++;
-	}
-
-	/* Keep the last good data of a slot that did not answer */
-	if (!error || (frame->flags & LIN_USB_FRAME_FLAG_RESPONDED) != 0U) {
-		for (uint8_t index = 0; index < length; index++) {
-			if (!row->seen || index >= row->length || row->data[index] != frame->data[index]) {
-				row->byte_changed_at_milliseconds[index] = row->seen ? now : 0U;
-			}
-			row->data[index] = frame->data[index];
-		}
-		row->length = length;
-	}
-	row->seen = true;
-
-	if (frame->flags & LIN_USB_FRAME_FLAG_SLEEP) {
-		table->bus_sleeping = true;
-	} else if (identifier != LIN_MASTER_REQUEST) {
-		table->bus_sleeping = false;
-	}
-}
-
-static void table_draw(struct table_state *table, const struct program_options *options)
-{
-	uint64_t now = host_milliseconds();
-
-	printf(TERMINAL_CURSOR_HOME);
-	printf("lindump  lin%u  %u bit/s  frames %lu  errors %lu  wakeups %lu  bus %s" TERMINAL_CLEAR_LINE
-	       "\n",
-	       options->channel, options->bitrate, table->total_frames, table->total_errors,
-	       table->wakeup_count, table->bus_sleeping ? "SLEEP" : "awake");
-	printf(TERMINAL_CLEAR_LINE "\n");
-	printf("  ID  PID  %sLEN  DATA                      CHECKSUM  PERIOD     COUNT  ERRORS  STATE"
-	       TERMINAL_CLEAR_LINE "\n", ldf_loaded ? "NAME            " : "");
-
-	for (uint8_t identifier = 0; identifier < LIN_IDENTIFIER_COUNT; identifier++) {
-		const struct table_row *row = &table->rows[identifier];
-		bool error = (row->last_flags & LIN_USB_FRAME_FLAG_ERROR) != 0U;
-		bool responded = (row->last_flags & LIN_USB_FRAME_FLAG_RESPONDED) != 0U;
-
-		const struct ldf_frame *description = ldf_frame_of(identifier);
-
-		/* With an LDF its frames are listed before they are seen */
-		if (!row->seen && description == NULL) {
-			continue;
-		}
-
-		printf("  %02X   %02X  ", identifier, lin_protected_identifier(identifier));
-		if (ldf_loaded) {
-			printf("%-14.14s  ", description != NULL ? description->name : "?");
-		}
-		if (!row->seen) {
-			printf("[%u]  %-24s %-8s  %4s     %8u  %6u  not seen" TERMINAL_CLEAR_LINE "\n",
-			       description->length, "", "-", "-", 0U, 0U);
-			continue;
-		}
-		printf("[%u]  ", row->length);
-
-		for (uint8_t index = 0; index < 8U; index++) {
-			if (index >= row->length) {
-				printf("   ");
-			} else if (row->byte_changed_at_milliseconds[index] != 0U &&
-				   now - row->byte_changed_at_milliseconds[index] <
-					   TABLE_HIGHLIGHT_MILLISECONDS) {
-				printf(TERMINAL_GREEN "%02X" TERMINAL_RESET " ", row->data[index]);
-			} else {
-				printf("%02X ", row->data[index]);
-			}
-		}
-
-		printf(" %-8s  %4u ms  %8lu  %6lu  ",
-		       error ? "-" :
-		       (row->last_flags & LIN_USB_FRAME_FLAG_ENHANCED_CS) ? "enhanced" : "classic",
-		       row->period_milliseconds, row->frame_count, row->error_count);
-
-		if (error && !responded) {
-			printf(TERMINAL_RED "no response" TERMINAL_RESET);
-		} else if (error) {
-			printf(TERMINAL_RED "checksum" TERMINAL_RESET);
-		} else if (row->last_flags & LIN_USB_FRAME_FLAG_SLEEP) {
-			printf(TERMINAL_YELLOW "SLEEP" TERMINAL_RESET);
-		} else if (length_differs_from_ldf(identifier, row->length, row->last_flags)) {
-			printf(TERMINAL_YELLOW "length, LDF %u" TERMINAL_RESET, description->length);
-		} else {
-			printf("ok");
-		}
-		printf(TERMINAL_CLEAR_LINE "\n");
-	}
-
-	printf(TERMINAL_CLEAR_LINE "\nCtrl+C to exit" TERMINAL_CLEAR_TO_END);
-	fflush(stdout);
-	table->last_redraw_milliseconds = now;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -460,7 +284,8 @@ int main(int argument_count, char **arguments)
 {
 	struct program_options options;
 	struct lin_adapter adapter;
-	static struct table_state table;
+	static struct frame_table table;
+	struct frame_table_view view;
 	unsigned long frames_shown = 0;
 	int exit_code = EXIT_FAILURE;
 
@@ -468,6 +293,13 @@ int main(int argument_count, char **arguments)
 		print_usage(arguments[0]);
 		return EXIT_FAILURE;
 	}
+
+	view = (struct frame_table_view){
+		.title = "lindump",
+		.channel = options.channel,
+		.bitrate = options.bitrate,
+		.ldf = ldf_loaded ? &ldf_description : NULL,
+	};
 
 	if (lin_adapter_initialize(&adapter, "lindump") != 0) {
 		return EXIT_FAILURE;
@@ -490,8 +322,7 @@ int main(int argument_count, char **arguments)
 	}
 
 	if (options.table_mode) {
-		printf(TERMINAL_HIDE_CURSOR TERMINAL_CLEAR_SCREEN);
-		table_draw(&table, &options);
+		frame_table_open(&table, &view);
 	} else {
 		print_device_information(&adapter, options.channel);
 		setvbuf(stdout, NULL, _IOLBF, 0);
@@ -502,11 +333,11 @@ int main(int argument_count, char **arguments)
 		int result = lin_channel_read_frame(&adapter, options.channel, &frame,
 						    BULK_READ_TIMEOUT_MILLISECONDS);
 
-		if (options.table_mode && host_milliseconds() - table.last_redraw_milliseconds >=
-						  TABLE_REDRAW_INTERVAL_MILLISECONDS) {
-			table_draw(&table, &options);
+		if (options.table_mode) {
+			frame_table_redraw(&table, &view);
 		}
 		if (result < 0) {
+			frame_table_close(&table, &view);
 			fprintf(stderr, "lindump: read failed: %s\n", libusb_strerror(result));
 			goto cleanup;
 		}
@@ -517,7 +348,7 @@ int main(int argument_count, char **arguments)
 			ldf_capture_add(&bus_capture, &frame);
 		}
 		if (options.table_mode) {
-			table_update(&table, &frame);
+			frame_table_update(&table, &frame);
 			continue;
 		}
 		if (options.errors_only && (frame.flags & LIN_USB_FRAME_FLAG_ERROR) == 0U) {
@@ -534,10 +365,7 @@ int main(int argument_count, char **arguments)
 	exit_code = EXIT_SUCCESS;
 
 cleanup:
-	if (options.table_mode && adapter.interface_claimed) {
-		table_draw(&table, &options);
-		printf(TERMINAL_SHOW_CURSOR "\n");
-	}
+	frame_table_close(&table, &view);
 	if (adapter.interface_claimed) {
 		print_dropped_frames(&adapter, options.channel);
 		lin_channel_stop(&adapter, options.channel);

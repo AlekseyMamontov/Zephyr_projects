@@ -13,6 +13,7 @@ the same files.
 | --- | --- | --- |
 | `test_two_adapters.ldf` | `Normal` (2 slots, 100 ms) | the simplest master + slave test with two adapters |
 | `test_master_empty_slot.ldf` | `Normal` (5 slots, 50 ms) | slots without an answer must not delay the next frame |
+| `test_commander_3_responders.ldf` | `Normal` (4 slots, 80 ms) | one commander and three responders, signals with physical values |
 | `test_monitor_lengths.ldf` | `Fast` (10 ms slots), `Slow` (50 ms slots) | the monitor finds the length of responses of 1..8 bytes |
 
 ```bash
@@ -148,8 +149,9 @@ table starts again. The cycle is the sum of the delays.
 
 An entry can also be `MasterReq` (diagnostic request 0x3C), `SlaveResp`
 (diagnostic response 0x3D) or a configuration command such as
-`AssignNAD { ... }`. `linsend -S` supports `MasterReq` and `SlaveResp`, not the
-configuration commands.
+`AssignNAD { ... }`. In `linsend -S` a `MasterReq` slot stays silent (the LDF has no
+request to send) and `SlaveResp` reads 8 bytes. A table with configuration
+commands or event triggered frames cannot be run.
 
 A slot must be long enough for the frame: at 19200 bit/s an 8-byte frame takes
 up to about 9 ms, so 10 ms is the shortest safe slot for 8 bytes.
@@ -163,16 +165,17 @@ up to about 9 ms, so 10 ms is the shortest safe slot for 8 bytes.
 | `Signal_encoding_types` | how a raw value is shown: physical range, factor, offset, unit, names of values |
 | `Signal_representation` | which encoding type each signal uses |
 
-lin-utils skip these sections; CANgaroo uses the encoding types to show
+lin-utils skip these sections, except the names of the sporadic and event
+triggered frames (a sporadic slot stays silent); CANgaroo uses the encoding types to show
 physical values.
 
 ## What lin-utils use
 
 | Tool | Uses |
 | --- | --- |
-| `lininfo FILE` | all of the sections above, shown as text |
+| `lininfo FILE` | nodes, frames with their initial data, schedule tables, shown as text |
 | `linsend -f FILE -S TABLE` | `LIN_speed`, `LIN_protocol_version`, frames, initial values, the table |
-| `linsend -f FILE -N NODE` | the frames published by the node with their initial values |
+| `linsend -f FILE -N NODE` | the frames published by the node with their initial values, and the frames it subscribes to |
 | `lindump -f FILE` | `LIN_speed`, frame names and lengths |
 | `lindump -w FILE` | writes a draft LDF from the bus (see the lin-utils README) |
 

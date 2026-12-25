@@ -33,6 +33,7 @@ struct token {
 };
 
 struct parser {
+	const char *path;
 	const char *text;
 	size_t position;
 	unsigned int line;
@@ -44,6 +45,32 @@ struct parser {
 
 /* ------------------------------------------------------------------------- */
 /* Tokenizer                                                                 */
+
+/*
+ * A rule of the LDF specification is broken, but the file can still be used
+ * (for example a subscriber that is not in Nodes): a warning on stderr. Built with LDF_STRICT (cmake -DLDF_STRICT=ON) it is an
+ * error and the file is not loaded.
+ */
+static void parser_error(struct parser *parser, const char *format, ...);
+
+static bool parser_rule_broken(struct parser *parser, const char *format, ...)
+{
+	char message[160];
+	va_list arguments;
+
+	va_start(arguments, format);
+	vsnprintf(message, sizeof(message), format, arguments);
+	va_end(arguments);
+
+#ifdef LDF_STRICT
+	parser_error(parser, "%s", message);
+	return false;
+#else
+	fprintf(stderr, "%s: line %u: warning: %s\n", parser->path,
+		parser->current.line, message);
+	return true;
+#endif
+}
 
 static void parser_error(struct parser *parser, const char *format, ...)
 {
@@ -204,6 +231,33 @@ static bool take_integer(struct parser *parser, uint64_t *value)
 	return true;
 }
 
+/*
+ * Read a slot length: "15 ms" or "15.5 ms" (real_or_integer) and step over it. The
+ * adapter counts whole milliseconds, a part of a millisecond is rounded up (a slot
+ * may be longer than asked, but not shorter than its frame).
+ */
+static bool take_delay(struct parser *parser, unsigned int *milliseconds)
+{
+	char *end = NULL;
+	double value = strtod(parser->current.text, &end);
+
+	if (parser->current.type != TOKEN_WORD || end == parser->current.text ||
+	    (*end != '\0' && strcmp(end, "ms") != 0) || !(value > 0.0 && value <= 65535.0)) {
+		parser_error(parser, "bad delay '%s': 1..65535 ms", parser->current.text);
+		return false;
+	}
+
+	*milliseconds = (unsigned int)value;
+	if ((double)*milliseconds < value) {
+		(*milliseconds)++;
+		fprintf(stderr, "%s: line %u: warning: delay %s ms rounded up to %u ms\n",
+			parser->path, parser->current.line, parser->current.text, *milliseconds);
+	}
+	next_token(parser);
+
+	return true;
+}
+
 /* Skip up to and including the ';' that ends the current statement */
 static void skip_statement(struct parser *parser)
 {
@@ -257,12 +311,14 @@ static void parse_nodes(struct parser *parser, struct ldf_file *ldf)
 			return;
 		}
 
-		if (strcmp(keyword, "Master") == 0) {
+		/* ISO 17987:2025 renames the node types in the LDF */
+		if (strcmp(keyword, "Master") == 0 || strcmp(keyword, "Commander") == 0) {
 			if (!take_word(parser, ldf->master, sizeof(ldf->master))) {
 				return;
 			}
 			skip_statement(parser); /* time base and jitter */
-		} else if (strcmp(keyword, "Slaves") == 0) {
+		} else if (strcmp(keyword, "Slaves") == 0 ||
+			   strcmp(keyword, "Responders") == 0) {
 			while (parser->current.type == TOKEN_WORD) {
 				if (ldf->slave_count >= LDF_MAXIMUM_SLAVES) {
 					parser_error(parser, "more than %u slave nodes",
@@ -284,6 +340,21 @@ static void parse_nodes(struct parser *parser, struct ldf_file *ldf)
 		}
 	}
 	(void)expect_symbol(parser, '}');
+}
+
+/* Bit of a node in a node set (LDF_MASTER_NODE_BIT, 1 + slave index), -1 if unknown */
+static int node_bit_of(const struct ldf_file *ldf, const char *node_name)
+{
+	if (strcmp(ldf->master, node_name) == 0) {
+		return (int)LDF_MASTER_NODE_BIT;
+	}
+	for (unsigned int index = 0; index < ldf->slave_count; index++) {
+		if (strcmp(ldf->slaves[index], node_name) == 0) {
+			return (int)(index + 1U);
+		}
+	}
+
+	return -1;
 }
 
 /* Signals { name: size, initial value, publisher, subscriber ...; } */
@@ -343,7 +414,30 @@ static void parse_signals(struct parser *parser, struct ldf_file *ldf)
 		    !take_word(parser, signal->publisher, sizeof(signal->publisher))) {
 			return;
 		}
-		skip_statement(parser); /* subscribers */
+		/* Subscribers: they shall be nodes of the Nodes section (LIN 2.x LDF) */
+		while (!parser->failed && token_is_symbol(parser, ',')) {
+			char subscriber[LDF_MAXIMUM_NAME_LENGTH];
+			int node_bit;
+
+			next_token(parser);
+			if (!take_word(parser, subscriber, sizeof(subscriber))) {
+				return;
+			}
+			node_bit = node_bit_of(ldf, subscriber);
+			if (node_bit < 0) {
+				/* LIN 2.2A 9.2.3.1: subscribers shall exist in Nodes */
+				if (!parser_rule_broken(parser,
+							"signal %s: subscriber %s is not in Nodes, ignored",
+							signal->name, subscriber)) {
+					return;
+				}
+				continue;
+			}
+			signal->subscriber_nodes |= 1UL << node_bit;
+		}
+		if (!expect_symbol(parser, ';')) {
+			return;
+		}
 		ldf->signal_count++;
 	}
 	(void)expect_symbol(parser, '}');
@@ -412,8 +506,13 @@ static void parse_frames(struct parser *parser, struct ldf_file *ldf)
 		if (!take_word(parser, frame->name, sizeof(frame->name)) ||
 		    !expect_symbol(parser, ':') || !take_integer(parser, &identifier) ||
 		    !expect_symbol(parser, ',') ||
-		    !take_word(parser, frame->publisher, sizeof(frame->publisher)) ||
-		    !expect_symbol(parser, ',') || !take_integer(parser, &length)) {
+		    !take_word(parser, frame->publisher, sizeof(frame->publisher))) {
+			return;
+		}
+		if (token_is_symbol(parser, '{')) {
+			/* LIN 1.3 / 2.0: no length given, bits 4 and 5 of the identifier set it */
+			length = identifier < 0x20U ? 2U : identifier < 0x30U ? 4U : 8U;
+		} else if (!expect_symbol(parser, ',') || !take_integer(parser, &length)) {
 			return;
 		}
 		if (identifier > 0x3FU || length < 1U || length > 8U) {
@@ -423,6 +522,23 @@ static void parse_frames(struct parser *parser, struct ldf_file *ldf)
 		}
 		frame->identifier = (uint8_t)identifier;
 		frame->length = (uint8_t)length;
+
+		/* LIN 2.2A 9.2.4.1. LIN 1.x files may list 0x3C..0x3F here */
+		if (identifier > 59U && !ldf_is_lin_1(ldf) &&
+		    !parser_rule_broken(parser, "frame %s: identifier 0x%02X is not 0..59",
+					frame->name, (unsigned int)identifier)) {
+			return;
+		}
+		if (ldf_find_frame_by_identifier(ldf, frame->identifier) != NULL &&
+		    !parser_rule_broken(parser, "frame %s: identifier 0x%02X is already used",
+					frame->name, (unsigned int)identifier)) {
+			return;
+		}
+		if (node_bit_of(ldf, frame->publisher) < 0 &&
+		    !parser_rule_broken(parser, "frame %s: publisher %s is not in Nodes",
+					frame->name, frame->publisher)) {
+			return;
+		}
 
 		if (!expect_symbol(parser, '{')) {
 			return;
@@ -443,12 +559,66 @@ static void parse_frames(struct parser *parser, struct ldf_file *ldf)
 					     signal_name);
 				return;
 			}
+			if (offset + signal->size_bits > 8U * length &&
+			    !parser_rule_broken(parser, "frame %s: signal %s does not fit in %u byte(s)",
+						frame->name, signal_name, (unsigned int)length)) {
+				return;
+			}
+			if (strcmp(signal->publisher, frame->publisher) != 0 &&
+			    !parser_rule_broken(parser, "frame %s: signal %s has another publisher (%s)",
+						frame->name, signal_name, signal->publisher)) {
+				return;
+			}
+			if (offset >= 64U) {
+				continue;
+			}
 			place_signal(frame->initial_data, signal, (unsigned int)offset);
+			frame->subscriber_nodes |= signal->subscriber_nodes;
 		}
 		next_token(parser);
 		ldf->frame_count++;
 	}
 	(void)expect_symbol(parser, '}');
+}
+
+/* Sporadic_frames / Event_triggered_frames { name: ...; }: only the names are needed */
+static void parse_frame_groups(struct parser *parser, struct ldf_file *ldf,
+			       enum ldf_entry_type type)
+{
+	if (!expect_symbol(parser, '{')) {
+		return;
+	}
+
+	while (!parser->failed && !token_is_symbol(parser, '}')) {
+		struct ldf_frame_group *group;
+
+		if (ldf->frame_group_count >= LDF_MAXIMUM_FRAME_GROUPS) {
+			parser_error(parser, "more than %u sporadic and event triggered frames",
+				     LDF_MAXIMUM_FRAME_GROUPS);
+			return;
+		}
+		group = &ldf->frame_groups[ldf->frame_group_count];
+		if (!take_word(parser, group->name, sizeof(group->name)) ||
+		    !expect_symbol(parser, ':')) {
+			return;
+		}
+		group->type = type;
+		ldf->frame_group_count++;
+		skip_statement(parser);
+	}
+	(void)expect_symbol(parser, '}');
+}
+
+/* Type of a schedule entry that is a plain name */
+static enum ldf_entry_type find_entry_type(const struct ldf_file *ldf, const char *name)
+{
+	for (unsigned int index = 0; index < ldf->frame_group_count; index++) {
+		if (strcmp(ldf->frame_groups[index].name, name) == 0) {
+			return ldf->frame_groups[index].type;
+		}
+	}
+
+	return LDF_ENTRY_FRAME;
 }
 
 /* Index of a frame by name; adds MasterReq / SlaveResp on first use */
@@ -464,7 +634,7 @@ static int find_or_add_frame(struct parser *parser, struct ldf_file *ldf, const 
 	}
 
 	if (!master_request && strcmp(name, "SlaveResp") != 0) {
-		parser_error(parser, "schedule: unknown frame or unsupported command %s", name);
+		parser_error(parser, "schedule: unknown frame %s", name);
 		return -1;
 	}
 	if (ldf->frame_count >= LDF_MAXIMUM_FRAMES) {
@@ -477,11 +647,13 @@ static int find_or_add_frame(struct parser *parser, struct ldf_file *ldf, const 
 	snprintf(frame->name, sizeof(frame->name), "%s", name);
 	frame->length = 8U;
 	if (master_request) {
-		/* Diagnostic master request, data 00 FF ..: no command to any node */
+		/*
+		 * Diagnostic master request. The LDF gives no data, and a slot without a
+		 * request is silent (LIN 2.2A 2.3.3.4). 00 FF .. is the go-to-sleep command!
+		 */
 		snprintf(frame->publisher, sizeof(frame->publisher), "%s", ldf->master);
 		frame->identifier = LDF_MASTER_REQUEST_IDENTIFIER;
 		memset(frame->initial_data, 0xFF, sizeof(frame->initial_data));
-		frame->initial_data[0] = 0x00U;
 	} else {
 		/* Diagnostic slave response: answered by whichever slave was asked */
 		snprintf(frame->publisher, sizeof(frame->publisher), "%s", "SlaveResp");
@@ -516,28 +688,32 @@ static void parse_schedule_tables(struct parser *parser, struct ldf_file *ldf)
 		while (!parser->failed && !token_is_symbol(parser, '}')) {
 			char command[LDF_MAXIMUM_NAME_LENGTH];
 			char word[LDF_MAXIMUM_NAME_LENGTH];
-			uint64_t delay;
-			int frame_index;
+			unsigned int delay;
+			enum ldf_entry_type type;
+			int frame_index = 0;
 
 			if (!take_word(parser, command, sizeof(command))) {
 				return;
 			}
 			if (token_is_symbol(parser, '{')) {
 				/* AssignNAD { ... } and other node configuration commands */
-				parser_error(parser, "schedule %s: command %s is not supported",
-					     table->name, command);
-				return;
+				type = LDF_ENTRY_COMMAND;
+				skip_block(parser);
+			} else {
+				type = find_entry_type(ldf, command);
 			}
-			frame_index = find_or_add_frame(parser, ldf, command);
-			if (frame_index < 0) {
-				return;
+			if (type == LDF_ENTRY_FRAME) {
+				frame_index = find_or_add_frame(parser, ldf, command);
+				if (frame_index < 0) {
+					return;
+				}
 			}
 
 			if (!take_word(parser, word, sizeof(word)) || strcmp(word, "delay") != 0) {
 				parser_error(parser, "schedule %s: expected 'delay'", table->name);
 				return;
 			}
-			if (!take_integer(parser, &delay)) {
+			if (!take_delay(parser, &delay)) {
 				return;
 			}
 			if (parser->current.type == TOKEN_WORD) {
@@ -546,16 +722,15 @@ static void parse_schedule_tables(struct parser *parser, struct ldf_file *ldf)
 			if (!expect_symbol(parser, ';')) {
 				return;
 			}
-			if (delay < 1U || delay > 65535U) {
-				parser_error(parser, "schedule %s: delay 1..65535 ms", table->name);
-				return;
-			}
 			if (table->entry_count >= LDF_MAXIMUM_TABLE_ENTRIES) {
 				parser_error(parser, "schedule %s: more than %u entries", table->name,
 					     LDF_MAXIMUM_TABLE_ENTRIES);
 				return;
 			}
 
+			table->entries[table->entry_count].type = type;
+			snprintf(table->entries[table->entry_count].name,
+				 sizeof(table->entries[0].name), "%s", command);
 			table->entries[table->entry_count].frame_index = (unsigned int)frame_index;
 			table->entries[table->entry_count].delay_milliseconds = (uint16_t)delay;
 			table->entry_count++;
@@ -616,6 +791,7 @@ static char *read_whole_file(const char *path, char *error_text, size_t error_te
 int ldf_load(const char *path, struct ldf_file *ldf, char *error_text, size_t error_text_size)
 {
 	struct parser parser = {
+		.path = path,
 		.line = 1U,
 		.error_text = error_text,
 		.error_text_size = error_text_size,
@@ -658,12 +834,23 @@ int ldf_load(const char *path, struct ldf_file *ldf, char *error_text, size_t er
 				parse_signals(&parser, ldf);
 			} else if (strcmp(keyword, "Frames") == 0) {
 				parse_frames(&parser, ldf);
+			} else if (strcmp(keyword, "Sporadic_frames") == 0) {
+				parse_frame_groups(&parser, ldf, LDF_ENTRY_SPORADIC);
+			} else if (strcmp(keyword, "Event_triggered_frames") == 0) {
+				parse_frame_groups(&parser, ldf, LDF_ENTRY_EVENT_TRIGGERED);
 			} else if (strcmp(keyword, "Schedule_tables") == 0) {
 				parse_schedule_tables(&parser, ldf);
 			} else {
 				skip_block(&parser);
 			}
 		} else {
+			if (strcmp(keyword, "LIN_sig_byte_order_big_endian") == 0) {
+				/* Optional in ISO 17987, LIN 2.2A has only little-endian signals */
+				fprintf(stderr,
+					"%s: line %u: warning: big-endian signals (ISO 17987) are not "
+					"supported, signals over a byte boundary will be wrong\n",
+					parser.path, parser.current.line);
+			}
 			skip_statement(&parser); /* LIN_description_file; */
 		}
 	}
@@ -697,6 +884,14 @@ bool ldf_is_slave(const struct ldf_file *ldf, const char *node_name)
 	}
 
 	return false;
+}
+
+bool ldf_node_subscribes_frame(const struct ldf_file *ldf, const struct ldf_frame *frame,
+			       const char *node_name)
+{
+	int node_bit = node_bit_of(ldf, node_name);
+
+	return node_bit >= 0 && (frame->subscriber_nodes & (1UL << node_bit)) != 0U;
 }
 
 const struct ldf_frame *ldf_find_frame_by_identifier(const struct ldf_file *ldf,

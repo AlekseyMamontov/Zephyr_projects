@@ -1,0 +1,189 @@
+/* Test: one commander polls three responders, slot 20 ms - a small motorhome.
+ *
+ * LIN 2.2A / ISO 17987 terms: commander = master, responder = slave.
+ * The LDF keywords "Master:" and "Slaves:" in the Nodes section stay as they
+ * are: LIN 2.2A and CANgaroo know only them, lin-utils take both spellings.
+ *
+ * Adapter A: Commander  -> linsend -a A -f test_commander_3_responders.ldf -S Normal
+ * Adapter B: Responder1 -> linsend -a B -f test_commander_3_responders.ldf -N Responder1
+ * Adapter C: Responder2 -> linsend -a C -f test_commander_3_responders.ldf -N Responder2
+ * Adapter D: Responder3 -> linsend -a D -f test_commander_3_responders.ldf -N Responder3
+ * canbridge: monitor    -> lindump -a E -T -f test_commander_3_responders.ldf
+ *
+ * The adapter indices A..E come from "lindump -l".
+ *
+ * CANgaroo starts every frame with zero data. To use the values below:
+ * Setup Interface -> adapter -> Frame Defaults: Configure... ->
+ * choose the frame -> Reset Values -> OK (for every frame of that node).
+ *
+ * Every slot is 20 ms, the cycle is 4 x 20 = 80 ms:
+ *
+ *   0x10 CommanderCmd   commander -> all     2 bytes  4B FD
+ *        LightSetLevel 75 %, PumpOn = on, FanOn = off
+ *        (bits not used by a signal are sent as 1, as LIN wants: FD; CANgaroo
+ *        may show 4B 01, it fills unused bits with 0)
+ *   0x21 LightStatus    Responder1 (light)   4 bytes  4B E2 04 00
+ *        LightLevel 75 %, LightCurrent 1.250 A, LightError OK
+ *   0x22 ClimateStatus  Responder2 (climate) 4 bytes  71 02 37 50
+ *        InsideTemp 22.5 degC, Humidity 55 %, FreshWater 80 %
+ *   0x23 BatteryStatus  Responder3 (battery) 8 bytes  05 05 F4 81 57 3A EC 04
+ *        BattVoltage 12.85 V, BattCurrent +5.00 A (charging), BattSoc 87 %,
+ *        BattTemp 18 degC, StarterVoltage 12.60 V
+ *
+ * Multi-byte signals are little endian (LIN). Expected on the monitor:
+ * every frame every 80 ms, no errors.
+ */
+
+LIN_description_file;
+LIN_protocol_version = "2.1";
+LIN_language_version = "2.1";
+LIN_speed = 19.2 kbps;
+
+Nodes {
+  Master: Commander, 5 ms, 0.1 ms;
+  Slaves: Responder1, Responder2, Responder3;
+}
+
+Signals {
+  // Commander -> responders
+  LightSetLevel: 8, 75, Commander, Responder1;      // 0-100 %
+  PumpOn: 1, 1, Commander, Responder2;              // water pump
+  FanOn: 1, 0, Commander, Responder2;               // roof fan
+
+  // Responder1 -> commander (light module)
+  LightLevel: 8, 75, Responder1, Commander;         // 0-100 %
+  LightCurrent: 16, 1250, Responder1, Commander;    // 0.001 A/bit -> 1.250 A
+  LightError: 8, 0, Responder1, Commander;          // 0 = OK
+
+  // Responder2 -> commander (climate and tank sensor)
+  InsideTemp: 16, 625, Responder2, Commander;       // 0.1 degC/bit, -40 -> 22.5 degC
+  Humidity: 8, 55, Responder2, Commander;           // 0-100 %
+  FreshWater: 8, 80, Responder2, Commander;         // fresh water tank 0-100 %
+
+  // Responder3 -> commander (battery monitor)
+  BattVoltage: 16, 1285, Responder3, Commander;     // 0.01 V/bit -> 12.85 V
+  BattCurrent: 16, 33268, Responder3, Commander;    // 0.01 A/bit, -327.68 -> +5.00 A
+  BattSoc: 8, 87, Responder3, Commander;            // state of charge 0-100 %
+  BattTemp: 8, 58, Responder3, Commander;           // 1 degC/bit, -40 -> 18 degC
+  StarterVoltage: 16, 1260, Responder3, Commander;  // 0.01 V/bit -> 12.60 V
+}
+
+Frames {
+  CommanderCmd: 0x10, Commander, 2 {
+    LightSetLevel, 0;
+    PumpOn, 8;
+    FanOn, 9;
+  }
+  LightStatus: 0x21, Responder1, 4 {
+    LightLevel, 0;
+    LightCurrent, 8;
+    LightError, 24;
+  }
+  ClimateStatus: 0x22, Responder2, 4 {
+    InsideTemp, 0;
+    Humidity, 16;
+    FreshWater, 24;
+  }
+  BatteryStatus: 0x23, Responder3, 8 {
+    BattVoltage, 0;
+    BattCurrent, 16;
+    BattSoc, 32;
+    BattTemp, 40;
+    StarterVoltage, 48;
+  }
+}
+
+Signal_encoding_types {
+  PercentEncoding {
+    physical_value, 0, 100, 1, 0, "%";
+  }
+  OnOffEncoding {
+    logical_value, 0, "Off";
+    logical_value, 1, "On";
+  }
+  CurrentMilliampEncoding {
+    physical_value, 0, 65535, 0.001, 0, "A";
+  }
+  LightErrorEncoding {
+    logical_value, 0, "OK";
+    logical_value, 1, "OpenLoad";
+    logical_value, 2, "OverCurrent";
+    logical_value, 4, "OverTemp";
+  }
+  TemperatureTenthEncoding {
+    physical_value, 0, 2000, 0.1, -40, "degC";
+  }
+  TemperatureByteEncoding {
+    physical_value, 0, 250, 1, -40, "degC";
+  }
+  VoltageEncoding {
+    physical_value, 0, 3000, 0.01, 0, "V";
+  }
+  CurrentSignedEncoding {
+    physical_value, 0, 65535, 0.01, -327.68, "A";
+  }
+}
+
+Signal_representation {
+  PercentEncoding: LightSetLevel, LightLevel, Humidity, FreshWater, BattSoc;
+  OnOffEncoding: PumpOn, FanOn;
+  CurrentMilliampEncoding: LightCurrent;
+  LightErrorEncoding: LightError;
+  TemperatureTenthEncoding: InsideTemp;
+  TemperatureByteEncoding: BattTemp;
+  VoltageEncoding: BattVoltage, StarterVoltage;
+  CurrentSignedEncoding: BattCurrent;
+}
+
+Node_attributes {
+  Responder1 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x01;
+    initial_NAD = 0x01;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      CommanderCmd;
+      LightStatus;
+    }
+  }
+  Responder2 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x02;
+    initial_NAD = 0x02;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      CommanderCmd;
+      ClimateStatus;
+    }
+  }
+  Responder3 {
+    LIN_protocol = "2.1";
+    configured_NAD = 0x03;
+    initial_NAD = 0x03;
+    product_id = 0x0000, 0x0000, 0;
+    P2_min = 50 ms;
+    ST_min = 0 ms;
+    N_As_timeout = 1000 ms;
+    N_Cr_timeout = 1000 ms;
+    configurable_frames {
+      BatteryStatus;
+    }
+  }
+}
+
+Schedule_tables {
+  Normal {
+    CommanderCmd delay 20 ms;
+    LightStatus delay 20 ms;
+    ClimateStatus delay 20 ms;
+    BatteryStatus delay 20 ms;
+  }
+}

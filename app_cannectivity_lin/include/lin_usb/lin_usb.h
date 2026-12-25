@@ -23,6 +23,7 @@
 #include <zephyr/device.h>
 
 #include <lin_usb/lin_usb_protocol.h>
+#include <lin_usb/lin_usb_protocol_ext.h>
 
 #ifdef __cplusplus
 extern "C" {

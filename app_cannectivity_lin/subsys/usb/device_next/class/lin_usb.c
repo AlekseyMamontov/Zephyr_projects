@@ -54,7 +54,7 @@ LOG_MODULE_REGISTER(lin_usb, CONFIG_USBD_LIN_USB_LOG_LEVEL);
 #define LIN_USB_FEATURES                                                                           \
 	(LIN_USB_FEATURE_SCHEDULING | LIN_USB_FEATURE_TIMESTAMP |                                  \
 	 LIN_USB_FEATURE_CUSTOM_BAUDRATE | LIN_USB_FEATURE_BUS_STATE |                             \
-	 LIN_USB_FEATURE_LISTEN_ONLY)
+	 LIN_USB_FEATURE_LISTEN_ONLY | LIN_USB_FEATURE_FRAME_DIRECTIONS)
 
 BUILD_ASSERT(sizeof(lin_usb_host_frame_t) == 20, "lin_usb_host_frame_t must be 20 bytes");
 BUILD_ASSERT(sizeof(lin_usb_bus_config_t) == 20, "lin_usb_bus_config_t must be 20 bytes");
@@ -330,7 +330,14 @@ static size_t lin_usb_out_req_len(uint8_t bRequest)
 
 static bool lin_usb_entry_valid(const lin_usb_schedule_entry_t *e)
 {
-	return e->table_id < CONFIG_USBD_LIN_USB_SCHEDULE_TABLES && e->dlc >= 1U && e->dlc <= 8U;
+	if (e->table_id >= CONFIG_USBD_LIN_USB_SCHEDULE_TABLES || e->dlc > 8U ||
+	    e->direction > LIN_USB_DIRECTION_SUBSCRIBER_AUTO_LENGTH) {
+		return false;
+	}
+
+	/* A disabled entry and a response of unknown length need no data length */
+	return e->dlc >= 1U || e->direction == LIN_USB_DIRECTION_DISABLED ||
+	       e->direction == LIN_USB_DIRECTION_SUBSCRIBER_AUTO_LENGTH;
 }
 
 /* SETUP stage of a host -> device request: reject before the data stage */

@@ -16,6 +16,7 @@
 #include <libusb-1.0/libusb.h>
 
 #include "lin_usb_protocol.h"
+#include "lin_usb_protocol_ext.h"
 
 #define LIN_IDENTIFIER_MASK 0x3FU
 #define LIN_MASTER_REQUEST  0x3CU
@@ -30,11 +31,19 @@ struct lin_adapter {
 	bool interface_claimed;
 };
 
-/* Role of the channel, selects LIN_USB_FLAG_MASTER / LIN_USB_FLAG_LISTEN_ONLY */
+/*
+ * Role of the channel, selects LIN_USB_FLAG_MASTER / LIN_USB_FLAG_LISTEN_ONLY /
+ * LIN_USB_FLAG_IGNORE_UNKNOWN_FRAMES
+ */
 enum lin_channel_role {
 	LIN_CHANNEL_ROLE_MONITOR,   /* listen only, never transmits */
 	LIN_CHANNEL_ROLE_COMMANDER, /* master: sends the headers of its schedule */
-	LIN_CHANNEL_ROLE_RESPONDER, /* slave: answers the headers of its table */
+	LIN_CHANNEL_ROLE_RESPONDER, /* slave: answers the headers of its table, reports all */
+	/*
+	 * Slave as a LIN node: answers and reads only the frames of its table, other
+	 * headers are ignored. Needs LIN_USB_FEATURE_FRAME_DIRECTIONS.
+	 */
+	LIN_CHANNEL_ROLE_STRICT_RESPONDER,
 };
 
 /* libusb_init(), exit with a message on failure */
@@ -62,6 +71,14 @@ int lin_adapter_control_in(struct lin_adapter *adapter, uint8_t request, uint16_
 int lin_channel_configure(struct lin_adapter *adapter, uint8_t channel, uint32_t bitrate,
 			  uint8_t lin_version, enum lin_channel_role role,
 			  const char *program_name);
+
+/*
+ * Feature flags (LIN_USB_FEATURE_*) and slots per schedule table of the
+ * adapter, 0 on success. Firmware that reports no slot count gives
+ * LIN_USB_MAX_SCHEDULE_ENTRIES.
+ */
+int lin_adapter_read_device_config(struct lin_adapter *adapter, uint8_t channel,
+				   uint32_t *features, unsigned int *schedule_entries);
 
 /* Store one entry of schedule table 0 (commander) or of the response table (responder) */
 int lin_channel_set_entry(struct lin_adapter *adapter, uint8_t channel, uint8_t slot,

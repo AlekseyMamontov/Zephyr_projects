@@ -142,6 +142,7 @@ static void print_features(uint32_t features)
 		{LIN_USB_FEATURE_CUSTOM_BAUDRATE, "custom-bitrate"},
 		{LIN_USB_FEATURE_BUS_STATE, "bus-state"},
 		{LIN_USB_FEATURE_LISTEN_ONLY, "listen-only"},
+		{LIN_USB_FEATURE_FRAME_DIRECTIONS, "frame-directions"},
 	};
 
 	for (size_t index = 0; index < sizeof(feature_names) / sizeof(feature_names[0]); index++) {

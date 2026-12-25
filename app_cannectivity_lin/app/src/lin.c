@@ -6,17 +6,25 @@
  *
  * Master  (LIN_USB_FLAG_MASTER):      LIN_MODE_COMMANDER, the active schedule table is
  *                                     run by a k_timer: publisher slots -> lin_send(),
- *                                     subscriber slots -> lin_receive().
+ *                                     subscriber slots -> lin_receive(), disabled slots
+ *                                     send nothing (empty slot, only its time passes).
  * Slave   (no flags):                 LIN_MODE_RESPONDER. Table 0 holds this node's frames:
  *                                     publisher entries are answered with lin_response(),
- *                                     subscriber entries are read with lin_read(), any other
- *                                     header is read with unknown length and reported.
+ *                                     subscriber entries are read with lin_read(), disabled
+ *                                     entries are ignored. Any other header is read with
+ *                                     unknown length and reported, or ignored with
+ *                                     LIN_USB_FLAG_IGNORE_UNKNOWN_FRAMES (strict node: a LIN
+ *                                     slave task publishes, subscribes or ignores a frame).
  * Monitor (LIN_USB_FLAG_LISTEN_ONLY): LIN_MODE_RESPONDER, never transmits; every header is
  *                                     read with unknown length.
+ *
+ * Entry directions (lin_usb_protocol_ext.h): publisher, subscriber, disabled, subscriber
+ * with automatic length (response of unknown length, as in the monitor).
  *
  * Unknown length: lin_read() with LIN_MAX_DLEN data bytes. A shorter response ends at the next
  * break or at the timeout and comes back as LIN_EVT_RX_DATA with -EAGAIN, the bytes received
  * so far and the last byte as checksum; the checksum is checked here (enhanced, then classic).
+ * A full 8 byte response is checked by the driver with the checksum type of the LIN version.
  *
  * The 1 kOhm commander pull-up (lin-commander-gpios in zephyr,user) is on in master mode.
  *
@@ -81,6 +89,13 @@ struct lin_channel {
 	uint8_t entry_count;
 	uint8_t slot;
 
+	/* Requested schedule table, taken over at the start of the next slot (LIN 2.2A 2.4.3) */
+	bool table_pending;
+	uint8_t next_table;
+	uint8_t next_entry_count;
+	bool sleep_pending; /* go-to-sleep command requested, sent when the bus is free */
+	bool sleep_sent;    /* go-to-sleep command is the frame in flight */
+
 	struct k_timer timer;
 
 	/* Frame in flight (master: current slot, responder: current header) */
@@ -88,6 +103,9 @@ struct lin_channel {
 	uint8_t pid;
 	bool tx;          /* this node sends the response */
 	bool auto_len;    /* response of unknown length (monitor) */
+	bool ignored;     /* frame of other nodes: received, but not reported */
+	bool in_frame;    /* the driver works on msg, its end is reported by an event */
+	bool in_response; /* the header is done, the response is running */
 	uint32_t header_milliseconds; /* k_uptime of the header of the frame in flight */
 };
 
@@ -330,14 +348,101 @@ static void lin_schedule_next(struct lin_channel *c, uint16_t period_ms)
 		      K_NO_WAIT);
 }
 
+/* Start of a slot: take over the requested schedule table */
+static void lin_apply_pending_table(struct lin_channel *c)
+{
+	if (c->table_pending) {
+		c->table_pending = false;
+		c->table = c->next_table;
+		c->entry_count = c->next_entry_count;
+		c->slot = 0;
+	}
+}
+
+/*
+ * End of the go-to-sleep command. The bus sleeps only if the command was transmitted
+ * (LIN 2.2A 7.2.5.2), otherwise the schedule goes on.
+ */
+static void lin_go_to_sleep_finished(struct lin_channel *c, bool transmitted)
+{
+	c->sleep_sent = false;
+	if (transmitted) {
+		c->sleeping = true;
+	} else {
+		lin_schedule_next(c, 0U);
+	}
+}
+
+/* Go-to-sleep command 0x3C 00 FF.. (LIN 2.2A 2.6.3). A running frame is not interrupted */
+static void lin_send_go_to_sleep(struct lin_channel *c)
+{
+	int err;
+
+	if (c->in_frame) {
+		lin_schedule_next(c, 1U);
+		return;
+	}
+
+	memset(&c->msg, 0, sizeof(c->msg));
+	memset(c->msg.data, 0xFF, sizeof(c->msg.data));
+	c->msg.id = LIN_ID_MASTER_REQ;
+	c->msg.data_len = 8U;
+	c->msg.data[0] = 0x00U;
+	c->msg.checksum_type = LIN_CHECKSUM_CLASSIC;
+	c->pid = lin_compute_pid(LIN_ID_MASTER_REQ);
+	c->tx = true;
+	c->auto_len = false;
+	c->in_response = false;
+	c->in_frame = true;
+	c->sleep_sent = true;
+	lin_header_started(c);
+
+	err = lin_send(c->lin, &c->msg, lin_frame_timeout(c, 8U));
+	if (err == -EBUSY) {
+		c->in_frame = false;
+		c->sleep_sent = false;
+		lin_schedule_next(c, 1U);
+		return;
+	}
+
+	c->sleep_pending = false;
+	if (err != 0) {
+		LOG_ERR("ch %u: go-to-sleep not sent (err %d)", c->ch, err);
+		c->in_frame = false;
+		lin_go_to_sleep_finished(c, false);
+	}
+}
+
 static void lin_timer_expiry(struct k_timer *timer)
 {
 	struct lin_channel *c = CONTAINER_OF(timer, struct lin_channel, timer);
 	struct lin_slot *s;
 	int err;
 
-	if (!c->running || c->paused || c->sleeping || c->role != LIN_ROLE_MASTER ||
-	    c->entry_count == 0U) {
+	if (!c->running || c->role != LIN_ROLE_MASTER) {
+		return;
+	}
+
+	if (c->sleep_pending) {
+		lin_send_go_to_sleep(c);
+		return;
+	}
+
+	if (c->paused || c->sleeping) {
+		return;
+	}
+
+	if (c->in_frame) {
+		/*
+		 * The previous frame still runs (table restarted, or a slot shorter than its
+		 * frame): the slot starts later, no frame of the table is lost
+		 */
+		lin_schedule_next(c, 1U);
+		return;
+	}
+
+	lin_apply_pending_table(c);
+	if (c->entry_count == 0U) {
 		return;
 	}
 
@@ -348,10 +453,13 @@ static void lin_timer_expiry(struct k_timer *timer)
 	s = &c->tables[c->table][c->slot++];
 	lin_schedule_next(c, sys_le16_to_cpu(s->e.period_ms));
 
-	if (!s->valid) {
+	if (!s->valid || s->e.direction == LIN_USB_DIRECTION_DISABLED) {
+		/* Empty slot: no header, only the time of the slot passes */
 		return;
 	}
 
+	c->in_response = false;
+	c->in_frame = true;
 	memset(&c->msg, 0, sizeof(c->msg));
 	lin_header_started(c);
 	c->msg.id = s->e.lin_id & LIN_ID_MASK;
@@ -360,10 +468,21 @@ static void lin_timer_expiry(struct k_timer *timer)
 	c->pid = lin_compute_pid(c->msg.id);
 	c->auto_len = false;
 
-	if (s->e.direction == 0U) {
+	if (s->e.direction == LIN_USB_DIRECTION_PUBLISHER) {
 		c->tx = true;
 		memcpy(c->msg.data, s->e.data, s->e.dlc);
 		err = lin_send(c->lin, &c->msg, lin_frame_timeout(c, s->e.dlc));
+	} else if (s->e.direction == LIN_USB_DIRECTION_SUBSCRIBER_AUTO_LENGTH) {
+		/*
+		 * Response of unknown length: read up to LIN_MAX_DLEN bytes, a shorter
+		 * response ends at the timeout (-EAGAIN), its checksum type is detected
+		 */
+		c->tx = false;
+		c->auto_len = true;
+		c->msg.data_len = LIN_MAX_DLEN;
+		err = lin_receive(c->lin, &c->msg,
+				  lin_slot_timeout(c, LIN_MAX_DLEN,
+						   sys_le16_to_cpu(s->e.period_ms)));
 	} else {
 		c->tx = false;
 		err = lin_receive(c->lin, &c->msg,
@@ -371,6 +490,7 @@ static void lin_timer_expiry(struct k_timer *timer)
 	}
 
 	if (err != 0) {
+		c->in_frame = false;
 		LOG_DBG("ch %u: slot id 0x%02x not sent (err %d)", c->ch, c->msg.id, err);
 	}
 }
@@ -378,12 +498,34 @@ static void lin_timer_expiry(struct k_timer *timer)
 /* ------------------------------------------------------------------------- */
 /* LIN events (ISR context)                                                  */
 
+/*
+ * Responder: is this a frame the node ignores? Either it is disabled in the response
+ * table, or the node is strict and neither publishes nor subscribes the frame. The master
+ * request frame is not ignored by a strict node: every slave node receives it (it carries
+ * the go-to-sleep command and node configuration).
+ */
+static bool lin_frame_is_ignored(const struct lin_channel *c, const struct lin_slot *s, uint8_t id)
+{
+	if (s != NULL) {
+		return s->e.direction == LIN_USB_DIRECTION_DISABLED;
+	}
+
+	return c->role == LIN_ROLE_SLAVE &&
+	       (c->cfg.flags & LIN_USB_FLAG_IGNORE_UNKNOWN_FRAMES) != 0U &&
+	       id != LIN_ID_MASTER_REQ;
+}
+
 static void lin_on_header(struct lin_channel *c, uint8_t pid)
 {
 	uint8_t id = pid & LIN_ID_MASK;
 	struct lin_slot *s = NULL;
 	int err;
 
+	if (c->role == LIN_ROLE_SLAVE) {
+		s = lin_find(c, 0, id);
+	}
+
+	c->ignored = lin_frame_is_ignored(c, s, id);
 	lin_header_started(c);
 	c->pid = pid;
 	memset(&c->msg, 0, sizeof(c->msg));
@@ -392,30 +534,31 @@ static void lin_on_header(struct lin_channel *c, uint8_t pid)
 	c->tx = false;
 	c->auto_len = false;
 
-	if (c->role == LIN_ROLE_SLAVE) {
-		s = lin_find(c, 0, id);
-	}
-
-	if (s != NULL && s->e.direction == 0U) {
+	if (s != NULL && s->e.direction == LIN_USB_DIRECTION_PUBLISHER) {
 		/* This node publishes the frame */
 		c->tx = true;
 		c->msg.data_len = s->e.dlc;
 		memcpy(c->msg.data, s->e.data, s->e.dlc);
 		err = lin_response(c->lin, &c->msg, lin_frame_timeout(c, s->e.dlc));
-	} else if (s != NULL) {
+	} else if (s != NULL && s->e.direction == LIN_USB_DIRECTION_SUBSCRIBER) {
 		/* Known subscriber frame */
 		c->msg.data_len = s->e.dlc;
 		err = lin_read(c->lin, &c->msg, lin_frame_timeout(c, s->e.dlc));
 	} else {
 		/*
-		 * Monitor / unknown frame: read up to LIN_MAX_DLEN bytes, a shorter
-		 * response ends at the next break or at the timeout (-EAGAIN)
+		 * Monitor, unknown frame or subscriber with automatic length: read up to
+		 * LIN_MAX_DLEN bytes, a shorter response ends at the next break or at the
+		 * timeout (-EAGAIN). An ignored frame is read too, its result is dropped:
+		 * a header without lin_read() leaves the driver busy until the next break,
+		 * and lin_wakeup_send() fails with -EBUSY on a silent bus.
 		 */
 		c->auto_len = true;
 		c->msg.data_len = LIN_MAX_DLEN;
 		err = lin_read(c->lin, &c->msg, lin_frame_timeout(c, LIN_MAX_DLEN));
 	}
 
+	c->in_frame = (err == 0);
+	c->in_response = c->in_frame;
 	if (err != 0) {
 		LOG_DBG("ch %u: header 0x%02x not handled (err %d)", c->ch, pid, err);
 	}
@@ -428,7 +571,22 @@ static void lin_on_rx_data(struct lin_channel *c, const struct lin_event *evt)
 	uint8_t flags = LIN_USB_FRAME_FLAG_SUBSCRIBER;
 
 	if (evt->status != 0 && !(c->auto_len && n >= 1U)) {
-		/* No response, or incomplete response of a known frame */
+		/*
+		 * The driver takes the last byte received as the checksum. LIN 2.2A 2.5.2.2:
+		 * a response that is too short is an error in the response, not a missing one
+		 */
+		if (n >= 1U || evt->data.checksum != 0U) {
+			uint8_t data[LIN_MAX_DLEN];
+
+			n = MIN(n, LIN_MAX_DLEN - 1U);
+			memcpy(data, c->msg.data, n);
+			data[n] = evt->data.checksum;
+			lin_report(c, evt->data.pid, data, n + 1U,
+				   flags | LIN_USB_FRAME_FLAG_RESPONDED | LIN_USB_FRAME_FLAG_ERROR);
+			return;
+		}
+
+		/* No response */
 		lin_report(c, evt->data.pid, NULL, c->auto_len ? 0U : c->msg.data_len,
 			   flags | LIN_USB_FRAME_FLAG_ERROR);
 		return;
@@ -460,7 +618,9 @@ static void lin_on_rx_data(struct lin_channel *c, const struct lin_event *evt)
 		}
 	}
 
-	if (id == LIN_ID_MASTER_REQ && n >= 1U && c->msg.data[0] == 0x00U) {
+	/* Go to sleep: only a frame with a correct checksum is a command */
+	if ((flags & LIN_USB_FRAME_FLAG_VALID) != 0U && id == LIN_ID_MASTER_REQ && n >= 1U &&
+	    c->msg.data[0] == 0x00U) {
 		flags |= LIN_USB_FRAME_FLAG_SLEEP;
 		c->sleeping = true;
 	}
@@ -503,9 +663,11 @@ static void lin_event_cb(const struct device *dev, const struct lin_event *evt, 
 		break;
 
 	case LIN_EVT_TX_HEADER:
+		c->in_response = true;
 		break;
 
 	case LIN_EVT_TX_DATA:
+		c->in_frame = false;
 		flags = (evt->status == 0)
 				? (LIN_USB_FRAME_FLAG_RESPONDED | LIN_USB_FRAME_FLAG_VALID)
 				: LIN_USB_FRAME_FLAG_ERROR;
@@ -515,14 +677,28 @@ static void lin_event_cb(const struct device *dev, const struct lin_event *evt, 
 		if (c->msg.id == LIN_ID_MASTER_REQ && c->msg.data[0] == 0x00U) {
 			flags |= LIN_USB_FRAME_FLAG_SLEEP;
 		}
+		if (c->sleep_sent) {
+			lin_go_to_sleep_finished(c, evt->status == 0);
+		}
 		lin_report(c, c->pid, c->msg.data, c->msg.data_len, flags);
 		break;
 
 	case LIN_EVT_RX_DATA:
-		lin_on_rx_data(c, evt);
+		c->in_frame = false;
+		if (!c->ignored) {
+			lin_on_rx_data(c, evt);
+		}
 		break;
 
 	case LIN_EVT_ERR:
+		if (!c->in_frame) {
+			/* Error in a header (sync or identifier): not a frame, nothing to report */
+			break;
+		}
+		c->in_frame = false;
+		if (c->ignored) {
+			break;
+		}
 		if (evt->error_flags & LIN_ERR_INVALID_CHECKSUM) {
 			/* Answered, but the checksum is wrong */
 			lin_report(c, c->pid, c->msg.data, c->msg.data_len,
@@ -530,12 +706,20 @@ static void lin_event_cb(const struct device *dev, const struct lin_event *evt, 
 					   LIN_USB_FRAME_FLAG_ERROR);
 		} else if (evt->error_flags & (LIN_ERR_BUS_COLLISION | LIN_ERR_FRAMING |
 					       LIN_ERR_OVERRUN)) {
-			/* Frame received by this node: report it as RX */
-			lin_report(c, c->pid, NULL, 0,
-				   LIN_USB_FRAME_FLAG_ERROR |
-					   (c->tx ? 0U : LIN_USB_FRAME_FLAG_SUBSCRIBER));
+			/* Frame received by this node: report it as RX, an error in the response */
+			flags = LIN_USB_FRAME_FLAG_ERROR;
+			if (!c->tx) {
+				flags |= LIN_USB_FRAME_FLAG_SUBSCRIBER;
+				if (c->in_response) {
+					flags |= LIN_USB_FRAME_FLAG_RESPONDED;
+				}
+			}
+			if (c->sleep_sent) {
+				flags |= LIN_USB_FRAME_FLAG_SLEEP;
+				lin_go_to_sleep_finished(c, false);
+			}
+			lin_report(c, c->pid, NULL, 0, flags);
 		}
-		/* Parity errors in a header: not a frame, nothing to report */
 		break;
 
 	default:
@@ -556,8 +740,12 @@ static void lin_channel_stop(struct lin_channel *c)
 	c->running = false;
 	c->paused = false;
 	c->sleeping = false;
+	c->sleep_pending = false;
+	c->sleep_sent = false;
+	c->table_pending = false;
 	k_timer_stop(&c->timer);
 	(void)lin_stop(c->lin);
+	c->in_frame = false;
 }
 
 static int lin_op_configure(const struct device *dev, uint8_t ch, const lin_usb_bus_config_t *cfg,
@@ -585,9 +773,11 @@ static int lin_op_configure(const struct device *dev, uint8_t ch, const lin_usb_
 		c->role = LIN_ROLE_SLAVE;
 	}
 
-	LOG_INF("ch %u: %s, %u baud, LIN version %u", ch,
+	LOG_INF("ch %u: %s%s, %u baud, LIN version %u", ch,
 		c->role == LIN_ROLE_MASTER ? "master" : c->role == LIN_ROLE_SLAVE ? "slave"
 										   : "monitor",
+		(c->role == LIN_ROLE_SLAVE &&
+		 (cfg->flags & LIN_USB_FLAG_IGNORE_UNKNOWN_FRAMES) != 0U) ? " (strict node)" : "",
 		sys_le32_to_cpu(cfg->baudrate), cfg->lin_version);
 
 	return 0;
@@ -615,6 +805,7 @@ static int lin_op_set_mode(const struct device *dev, uint8_t ch, const lin_usb_m
 	case LIN_USB_MODE_PAUSE:
 		c->paused = true;
 		k_timer_stop(&c->timer);
+		lin_apply_pending_table(c);
 		return 0;
 
 	case LIN_USB_MODE_START:
@@ -632,7 +823,20 @@ static int lin_op_set_mode(const struct device *dev, uint8_t ch, const lin_usb_m
 	}
 
 	if (c->running) {
+		unsigned int key = irq_lock();
+
 		/* Switch schedule table without touching the bus config */
+		if (c->role == LIN_ROLE_MASTER && !c->paused &&
+		    k_timer_remaining_get(&c->timer) != 0U) {
+			/* A slot is running: the switch waits for the start of the next one */
+			c->next_table = mode->table_id;
+			c->next_entry_count = mode->entry_count;
+			c->table_pending = true;
+			irq_unlock(key);
+			return 0;
+		}
+		irq_unlock(key);
+
 		k_timer_stop(&c->timer);
 		c->table = mode->table_id;
 		c->entry_count = mode->entry_count;
@@ -675,6 +879,7 @@ static int lin_op_set_mode(const struct device *dev, uint8_t ch, const lin_usb_m
 	c->paused = false;
 	c->sleeping = false;
 	c->error = false;
+	c->ignored = false;
 	c->running = true;
 
 	if (c->role == LIN_ROLE_MASTER) {
@@ -748,11 +953,11 @@ static int lin_op_set_data(const struct device *dev, uint8_t ch, const lin_usb_h
 		return -EINVAL;
 	}
 
-	table = (c->role == LIN_ROLE_MASTER) ? c->table : 0U;
-
 	key = irq_lock();
+	/* A table switch is requested: the host already means the new table */
+	table = (c->role != LIN_ROLE_MASTER) ? 0U : c->table_pending ? c->next_table : c->table;
 	s = lin_find(c, table, id);
-	if (s != NULL && s->e.direction == 0U) {
+	if (s != NULL && s->e.direction == LIN_USB_DIRECTION_PUBLISHER) {
 		uint8_t dlc = MIN(frame->dlc, s->e.dlc);
 
 		memcpy(s->e.data, frame->data, dlc);
@@ -767,7 +972,7 @@ static int lin_op_sleep_wakeup(const struct device *dev, uint8_t ch, uint8_t com
 			       void *user_data)
 {
 	struct lin_channel *c = lin_get(ch);
-	int err = 0;
+	int err;
 
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user_data);
@@ -777,23 +982,21 @@ static int lin_op_sleep_wakeup(const struct device *dev, uint8_t ch, uint8_t com
 	}
 
 	if (command == 0U) {
-		/* Go to sleep: master sends the sleep command 0x3C 00 FF.. */
-		k_timer_stop(&c->timer);
+		/*
+		 * Go to sleep: the master sends the command as soon as the running frame is
+		 * over. The report comes with LIN_EVT_TX_DATA; the schedule stops if the
+		 * command was transmitted.
+		 */
 		if (c->role == LIN_ROLE_MASTER) {
-			memset(&c->msg, 0, sizeof(c->msg));
-			memset(c->msg.data, 0xFF, sizeof(c->msg.data));
-			c->msg.id = LIN_ID_MASTER_REQ;
-			c->msg.data_len = 8U;
-			c->msg.data[0] = 0x00U;
-			c->msg.checksum_type = LIN_CHECKSUM_CLASSIC;
-			c->pid = lin_compute_pid(LIN_ID_MASTER_REQ);
-			c->tx = true;
-			lin_header_started(c);
-			err = lin_send(c->lin, &c->msg, lin_frame_timeout(c, 8U));
+			c->sleep_pending = true;
+			lin_schedule_next(c, 1U);
+		} else {
+			c->sleeping = true;
 		}
-		c->sleeping = true;
-		return err;
+		return 0;
 	}
+
+	c->sleep_pending = false;
 
 	/* Wakeup, reported to the host on LIN_EVT_TX_WAKEUP */
 	err = lin_wakeup_send(c->lin);
